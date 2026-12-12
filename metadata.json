@@ -1,0 +1,6 @@
+{
+  "name": "INDUSTRIAL-GUARD X",
+  "description": "Multimodal Collaborative AI for Industrial Failure Investigation, Predictive Intelligence, Autonomous Maintenance, and 3D/AR/VR Digital Twin.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
