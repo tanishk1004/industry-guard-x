@@ -27,23 +27,49 @@ export function applyScenarioToMachine(machineId: string, scenario: SimulationSc
         ? 2952
         : m.machine_type === 'turbine'
           ? 3000
-          : m.machine_type === 'compressor'
-            ? 2420
-            : m.machine_type === 'gearbox'
-              ? 1180
-              : m.machine_type === 'robotic_arm'
-                ? 920
-                : 1450;
+          : m.machine_type === 'cnc_machine'
+            ? 8400
+            : m.machine_type === 'compressor'
+              ? 2420
+              : m.machine_type === 'bearing_rig'
+                ? 1796
+                : m.machine_type === 'engine'
+                  ? 1800
+                  : m.machine_type === 'generator'
+                    ? 1500
+                    : m.machine_type === 'gearbox' || m.machine_type === 'industrial_fan'
+                      ? 1180
+                      : m.machine_type === 'robotic_arm'
+                        ? 920
+                        : m.machine_type === 'transformer' || m.machine_type === 'valve'
+                          ? 0
+                          : m.machine_type === 'crusher'
+                            ? 245
+                            : m.machine_type === 'mixer'
+                              ? 420
+                              : m.machine_type === 'packaging_machine'
+                                ? 350
+                                : 1450;
   const baseCurr =
-    m.machine_type === 'electric_motor'
-      ? 212
-      : m.machine_type === 'compressor'
-        ? 132
-        : m.machine_type === 'turbine'
-          ? 164
-          : m.machine_type === 'robotic_arm'
-            ? 14
-            : 68;
+    m.machine_type === 'generator'
+      ? 418
+      : m.machine_type === 'transformer'
+        ? 312
+        : m.machine_type === 'electric_motor'
+          ? 212
+          : m.machine_type === 'crusher'
+            ? 178
+            : m.machine_type === 'turbine'
+              ? 164
+              : m.machine_type === 'compressor'
+                ? 132
+                : m.machine_type === 'engine'
+                  ? 95
+                  : m.machine_type === 'robotic_arm'
+                    ? 14
+                    : m.machine_type === 'valve'
+                      ? 4.2
+                      : 68;
   const basePressure =
     m.machine_type === 'industrial_pump' || m.machine_type === 'centrifugal_pump'
       ? 6.1
@@ -51,7 +77,11 @@ export function applyScenarioToMachine(machineId: string, scenario: SimulationSc
         ? 8.4
         : m.machine_type === 'hydraulic_system'
           ? 185.0
-          : 0;
+          : m.machine_type === 'valve' || m.machine_type === 'engine'
+            ? 4.6
+            : m.machine_type === 'cnc_machine' || m.machine_type === 'packaging_machine'
+              ? 6.0
+              : 0;
 
   switch (scenario) {
     case 'normal_operation':
@@ -147,7 +177,7 @@ export function stepSimulatedTelemetry(): SensorReadingRecord[] {
 
   for (const m of db.state.machines) {
     if (m.operational_state === 'offline' || m.operational_state === 'maintenance') continue;
-    const phase = tickCounter * 0.5 + m.machine_id.charCodeAt(3);
+    const phase = tickCounter * 0.5 + m.machine_id.split('').reduce((a, ch) => a + ch.charCodeAt(0), 0);
     const jitter = Math.sin(phase) * 0.25;
 
     const vibJitter = m.simulation_scenario === 'bearing_abnormality' || m.simulation_scenario === 'combined_fault'
@@ -156,7 +186,7 @@ export function stepSimulatedTelemetry(): SensorReadingRecord[] {
 
     const nextTemp = Number((m.temperature + jitter * 0.45).toFixed(2));
     const nextVib = Number(Math.max(0.1, m.vibration + vibJitter - 0.08).toFixed(2));
-    const nextRpm = Math.max(0, Math.round(m.rpm + jitter * 5));
+    const nextRpm = m.rpm > 0 ? Math.max(0, Math.round(m.rpm + jitter * 5)) : 0;
     const nextCurr = Number(Math.max(0, m.current + jitter * 1.8).toFixed(2));
     const nextPres = m.pressure > 0 ? Number(Math.max(0.2, m.pressure + jitter * 0.06).toFixed(2)) : 0;
     const nextKw = Number((nextCurr * 0.55).toFixed(2));
@@ -188,8 +218,8 @@ export function stepSimulatedTelemetry(): SensorReadingRecord[] {
     };
 
     db.state.sensor_readings.push(reading);
-    if (db.state.sensor_readings.length > 400) {
-      db.state.sensor_readings.splice(0, db.state.sensor_readings.length - 400);
+    if (db.state.sensor_readings.length > 900) {
+      db.state.sensor_readings.splice(0, db.state.sensor_readings.length - 900);
     }
     emitted.push(reading);
   }

@@ -583,6 +583,267 @@ export function buildProceduralMachine(
     mot.position.set(-0.55, 1.22, 0);
     motorGrp.add(mot);
     registerPart('hydraulic_motor', motorGrp);
+  } else if (resolvedType === 'cnc_machine') {
+    const bedGrp = new THREE.Group();
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.72, 1.75), matDarkSteel);
+    bed.position.set(0, 0.36, 0);
+    bedGrp.add(bed);
+    registerPart('cnc_bed', bedGrp);
+
+    const gantryGrp = new THREE.Group();
+    for (const x of [-0.92, 0.92]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.45, 0.45), matCastIron);
+      col.position.set(x, 1.22, -0.35);
+      gantryGrp.add(col);
+    }
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.32, 0.48), matIndustrialBlue);
+    bridge.position.set(0, 1.85, -0.2);
+    gantryGrp.add(bridge);
+    registerPart('cnc_gantry', gantryGrp, true);
+
+    const spindleGrp = new THREE.Group();
+    spindleGrp.position.set(0, 1.38, 0.15);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.65, 0.42), matCastIron);
+    spindleGrp.add(head);
+    const nose = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.08, 0.45, 20), matMachinedSteel);
+    nose.position.set(0, -0.45, 0);
+    spindleGrp.add(nose);
+    rotatingParts.push(nose);
+    registerPart('cnc_spindle', spindleGrp);
+
+    const tableGrp = new THREE.Group();
+    const trunnion = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.16, 28), matMachinedSteel);
+    trunnion.position.set(0, 0.8, 0.15);
+    tableGrp.add(trunnion);
+    registerPart('cnc_table', tableGrp);
+  } else if (resolvedType === 'industrial_fan') {
+    const shroudGrp = new THREE.Group();
+    const duct = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.88, 1.2, 32, 1, true), matIndustrialBlue);
+    duct.rotation.z = Math.PI / 2;
+    duct.position.set(0, 1.05, 0);
+    shroudGrp.add(duct);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.18, 1.5), matDarkSteel);
+    base.position.set(-0.2, 0.09, 0);
+    shroudGrp.add(base);
+    registerPart('fan_duct_shroud', shroudGrp, true);
+
+    const impGrp = new THREE.Group();
+    impGrp.position.set(0.22, 1.05, 0);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.26, 22), matBrass);
+    hub.rotation.z = Math.PI / 2;
+    impGrp.add(hub);
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2;
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.56, 0.14), matMachinedSteel);
+      blade.position.set(0, Math.cos(a) * 0.46, Math.sin(a) * 0.46);
+      blade.rotation.x = a;
+      blade.rotation.y = 0.5;
+      impGrp.add(blade);
+    }
+    rotatingParts.push(impGrp);
+    registerPart('fan_axial_impeller', impGrp);
+
+    const shaftGrp = new THREE.Group();
+    shaftGrp.position.set(-0.2, 1.05, 0);
+    const s = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 1.35, 20), matMachinedSteel);
+    s.rotation.z = Math.PI / 2;
+    shaftGrp.add(s);
+    rotatingParts.push(shaftGrp);
+    registerPart('fan_drive_shaft', shaftGrp);
+
+    const motGrp = new THREE.Group();
+    const mot = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.72, 22), matCastIron);
+    mot.rotation.z = Math.PI / 2;
+    mot.position.set(-0.82, 1.05, 0);
+    motGrp.add(mot);
+    registerPart('fan_drive_motor', motGrp);
+  } else if (resolvedType === 'bearing_rig') {
+    const bedGrp = new THREE.Group();
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.32, 1.3), matDarkSteel);
+    bed.position.set(0, 0.16, 0);
+    bedGrp.add(bed);
+    registerPart('rig_bed', bedGrp);
+
+    const motGrp = new THREE.Group();
+    const mot = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.88, 24), matIndustrialBlue);
+    mot.rotation.z = Math.PI / 2;
+    mot.position.set(-0.82, 0.85, 0);
+    motGrp.add(mot);
+    registerPart('rig_motor', motGrp);
+
+    const brgGrp = new THREE.Group();
+    brgGrp.position.set(0.35, 0.85, 0);
+    addBearingRing(brgGrp, 0.38, 0.16, 0.24, matMachinedSteel, matBrass);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.85, 22), matMachinedSteel);
+    shaft.rotation.z = Math.PI / 2;
+    shaft.position.set(-0.25, 0, 0);
+    brgGrp.add(shaft);
+    rotatingParts.push(brgGrp);
+    registerPart('rig_test_bearing', brgGrp);
+
+    const yokeGrp = new THREE.Group();
+    const yoke = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.65, 0.46), matSafetyOrange);
+    yoke.position.set(0.35, 1.48, 0);
+    yokeGrp.add(yoke);
+    registerPart('rig_load_yoke', yokeGrp);
+  } else if (resolvedType === 'transformer') {
+    const tankGrp = new THREE.Group();
+    const tank = new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.45, 1.2), matIndustrialBlue);
+    tank.position.set(0, 0.78, 0);
+    tankGrp.add(tank);
+    const conservator = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 1.1, 20), matCastIron);
+    conservator.rotation.z = Math.PI / 2;
+    conservator.position.set(-0.25, 1.72, -0.35);
+    tankGrp.add(conservator);
+    registerPart('tx_tank', tankGrp, true);
+
+    const coreGrp = new THREE.Group();
+    for (const x of [-0.38, 0, 0.38]) {
+      const coil = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.95, 20), matCopper);
+      coil.position.set(x, 0.82, 0);
+      coreGrp.add(coil);
+    }
+    registerPart('tx_core', coreGrp);
+
+    const bushGrp = new THREE.Group();
+    for (const x of [-0.38, 0, 0.38]) {
+      const ins = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.56, 16), matSafetyOrange);
+      ins.position.set(x, 1.78, 0.18);
+      bushGrp.add(ins);
+    }
+    registerPart('tx_bushings', bushGrp);
+
+    const radGrp = new THREE.Group();
+    for (let i = 0; i < 6; i++) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.15, 0.92), matDarkSteel);
+      fin.position.set(0.9 + i * 0.1, 0.82, 0);
+      radGrp.add(fin);
+    }
+    registerPart('tx_radiator', radGrp);
+  } else if (resolvedType === 'crusher') {
+    const frameGrp = new THREE.Group();
+    const hopper = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.25, 1.5), matCastIron);
+    hopper.position.set(0, 0.68, 0);
+    frameGrp.add(hopper);
+    registerPart('crusher_frame', frameGrp, true);
+
+    const jawGrp = new THREE.Group();
+    const jaw1 = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.95, 0.18), matSafetyOrange);
+    jaw1.position.set(0, 1.1, -0.32);
+    jaw1.rotation.x = 0.18;
+    jawGrp.add(jaw1);
+    const jaw2 = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.95, 0.18), matMachinedSteel);
+    jaw2.position.set(0, 1.1, 0.32);
+    jaw2.rotation.x = -0.18;
+    jawGrp.add(jaw2);
+    registerPart('crusher_jaw', jawGrp);
+
+    const flyGrp = new THREE.Group();
+    flyGrp.position.set(1.05, 0.95, 0);
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.22, 28), matIndustrialBlue);
+    wheel.rotation.z = Math.PI / 2;
+    flyGrp.add(wheel);
+    rotatingParts.push(flyGrp);
+    registerPart('crusher_flywheel', flyGrp);
+
+    const brgGrp = new THREE.Group();
+    brgGrp.position.set(0.75, 0.95, 0);
+    addBearingRing(brgGrp, 0.28, 0.14, 0.16, matMachinedSteel, matBrass);
+    registerPart('crusher_bearing', brgGrp);
+  } else if (resolvedType === 'mixer') {
+    const vesselGrp = new THREE.Group();
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.72, 1.35, 32, 1, true), matMachinedSteel);
+    tank.position.set(0, 0.78, 0);
+    vesselGrp.add(tank);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.84, 0.16, 28), matDarkSteel);
+    base.position.set(0, 0.08, 0);
+    vesselGrp.add(base);
+    registerPart('mixer_vessel', vesselGrp, true);
+
+    const impGrp = new THREE.Group();
+    impGrp.position.set(0, 0.85, 0);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.45, 18), matMachinedSteel);
+    impGrp.add(shaft);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const paddle = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.18, 0.05), matBrass);
+      paddle.position.set(Math.cos(a) * 0.28, -0.35, Math.sin(a) * 0.28);
+      paddle.rotation.y = -a;
+      paddle.rotation.x = 0.45;
+      impGrp.add(paddle);
+    }
+    rotatingParts.push(impGrp);
+    registerPart('mixer_impeller', impGrp);
+
+    const driveGrp = new THREE.Group();
+    const gb = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.48, 0.55), matIndustrialBlue);
+    gb.position.set(0, 1.82, 0);
+    driveGrp.add(gb);
+    registerPart('mixer_drive', driveGrp);
+
+    const sealGrp = new THREE.Group();
+    const seal = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.22, 20), matCopper);
+    seal.position.set(0, 1.48, 0);
+    sealGrp.add(seal);
+    registerPart('mixer_seal', sealGrp);
+  } else if (resolvedType === 'valve') {
+    const bodyGrp = new THREE.Group();
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 1.7, 24), matCastIron);
+    pipe.rotation.z = Math.PI / 2;
+    pipe.position.set(0, 0.65, 0);
+    bodyGrp.add(pipe);
+    const globe = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 20), matIndustrialBlue);
+    globe.position.set(0, 0.65, 0);
+    bodyGrp.add(globe);
+    registerPart('valve_body', bodyGrp, true);
+
+    const actGrp = new THREE.Group();
+    const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.28, 26), matSafetyOrange);
+    dome.position.set(0, 1.72, 0);
+    actGrp.add(dome);
+    registerPart('valve_actuator', actGrp);
+
+    const stemGrp = new THREE.Group();
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.95, 18), matMachinedSteel);
+    stem.position.set(0, 1.2, 0);
+    stemGrp.add(stem);
+    registerPart('valve_stem', stemGrp);
+
+    const posGrp = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.28), matDarkSteel);
+    box.position.set(0.32, 1.25, 0.22);
+    posGrp.add(box);
+    registerPart('valve_positioner', posGrp);
+  } else if (resolvedType === 'packaging_machine') {
+    const frameGrp = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.85, 1.35), matMachinedSteel);
+    base.position.set(0, 0.45, 0);
+    frameGrp.add(base);
+    registerPart('pkg_frame', frameGrp, true);
+
+    const rollGrp = new THREE.Group();
+    rollGrp.position.set(-0.55, 1.15, 0);
+    const spool = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.95, 24), matIndustrialBlue);
+    spool.rotation.x = Math.PI / 2;
+    rollGrp.add(spool);
+    rotatingParts.push(rollGrp);
+    registerPart('pkg_rollers', rollGrp);
+
+    const sealGrp = new THREE.Group();
+    sealGrp.position.set(0.55, 1.08, 0);
+    const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.95), matBrass);
+    sealGrp.add(jaw);
+    rotatingParts.push(sealGrp);
+    registerPart('pkg_sealer', sealGrp);
+
+    const camGrp = new THREE.Group();
+    const gantry = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.72, 0.18), matDarkSteel);
+    gantry.position.set(0.15, 1.32, -0.52);
+    camGrp.add(gantry);
+    const cam = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.24), matSafetyOrange);
+    cam.position.set(0.15, 1.72, 0);
+    camGrp.add(cam);
+    registerPart('pkg_vision_cam', camGrp);
   } else {
     // Universal fallback rotating assembly for custom machine types
     const baseGrp = new THREE.Group();

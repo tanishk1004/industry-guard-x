@@ -201,9 +201,9 @@ export const DigitalTwinExplorerWorkspace: React.FC<{ initialMode?: TwinViewMode
         {/* LEFT PANEL: Machine Selector + Component Tree */}
         <div className="xl:col-span-3 bg-[#172437] border border-slate-800/80 rounded-lg p-3.5 space-y-3">
           <div>
-            <label className="block text-[11px] font-medium text-[#94A3B8] mb-1.5">Select Machine Asset</label>
-            <div className="grid grid-cols-1 gap-1.5">
-              {machines.slice(0, 3).map((m) => (
+            <label className="block text-[11px] font-medium text-[#94A3B8] mb-1.5">Select Machine Asset ({machines.length})</label>
+            <div className="grid grid-cols-1 gap-1.5 max-h-56 overflow-y-auto pr-1">
+              {machines.map((m) => (
                 <button
                   key={m.machine_id}
                   onClick={() => {
@@ -214,7 +214,7 @@ export const DigitalTwinExplorerWorkspace: React.FC<{ initialMode?: TwinViewMode
                     setHiddenIds(new Set());
                     setProgressionSim(null);
                   }}
-                  className={`flex items-center justify-between px-3 py-2 rounded border text-left text-xs transition-colors ${
+                  className={`flex items-center justify-between px-3 py-2 rounded border text-left text-xs transition-colors cursor-pointer ${
                     m.machine_id === machine.machine_id
                       ? 'bg-[#0B1220] border-[#00C8E8] text-[#F8FAFC]'
                       : 'bg-[#111C2D] border-slate-800 text-[#94A3B8] hover:text-[#F8FAFC]'

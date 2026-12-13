@@ -372,7 +372,7 @@ async function startServer() {
     res.json({
       factories: db.state.factories,
       machines: db.state.machines,
-      sensor_readings: db.state.sensor_readings.slice(-120),
+      sensor_readings: db.state.sensor_readings.slice(-450),
       dataset_sources: db.state.dataset_sources,
       datasets: db.state.datasets,
       dataset_imports: db.state.dataset_imports.slice(0, 40),

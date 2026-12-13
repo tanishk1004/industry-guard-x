@@ -818,6 +818,36 @@ function createInitialDatabase(): DatabaseSchema {
   machines[2].model_3d_id = '3D-M003';
   machines[2].provenance = 'SIMULATED';
 
+  // Deterministic 24-point historical telemetry buffer for all M001-M018 machines
+  const allFleetMachines = [...machines, ...extMachines.machines];
+  const existingReadingMachines = new Set(readings.map((r) => r.machine_id));
+  const nowMs = Date.now();
+  for (let i = 23; i >= 0; i--) {
+    const ts = new Date(nowMs - i * 60000).toISOString();
+    for (const m of allFleetMachines) {
+      if (existingReadingMachines.has(m.machine_id)) continue;
+      const codeSum = m.machine_id.split('').reduce((a, ch) => a + ch.charCodeAt(0), 0);
+      const wave = Math.sin(i * 0.45 + codeSum) * 0.35;
+      readings.push({
+        reading_id: `RD-${m.machine_id}-${i}`,
+        machine_id: m.machine_id,
+        factory_id: m.factory_id,
+        timestamp: ts,
+        temperature: Number((m.temperature + wave * 1.4).toFixed(2)),
+        vibration: Number(Math.max(0.2, m.vibration + Math.abs(wave) * 0.18).toFixed(2)),
+        rpm: m.rpm > 0 ? Math.max(0, Math.round(m.rpm + wave * 4)) : 0,
+        current: Number((m.current + wave * 2.1).toFixed(2)),
+        pressure: m.pressure > 0 ? Number((m.pressure + wave * 0.08).toFixed(2)) : 0,
+        energy_kw: Number((m.energy_kw + wave * 1.1).toFixed(2)),
+        health_score: m.health_score,
+        anomaly_score: m.operational_state === 'warning' ? 0.48 : 0.08,
+        simulation_flag: true,
+        data_origin: 'simulated',
+        scenario_label: m.simulation_scenario,
+      });
+    }
+  }
+
   return {
     users: [],
     factories: [
@@ -837,8 +867,16 @@ function createInitialDatabase(): DatabaseSchema {
         timezone: 'UTC+1',
         created_at: now,
       },
+      {
+        factory_id: 'FAC-03',
+        name: 'Apex Thermal, Process & Substation Complex — Line C',
+        location: 'Zurich Energy & Process Corridor',
+        sector: 'Power Grid, Chemical Process & Heavy Crushing',
+        timezone: 'UTC+1',
+        created_at: now,
+      },
     ],
-    machines: [...machines, ...extMachines.machines],
+    machines: allFleetMachines,
     sensors: [...sensors, ...extMachines.sensors],
     sensor_readings: readings,
     dataset_sources: build28DatasetSources(),
@@ -895,7 +933,7 @@ function createInitialDatabase(): DatabaseSchema {
         notification_id: 'NOTIF-INIT-1',
         severity: 'info',
         title: 'Simulated Factory Telemetry Active',
-        message: 'Machines M001–M008 are streaming deterministic simulated telemetry (SIMULATED). Real datasets and user uploads remain strictly isolated.',
+        message: 'Machines M001–M018 are streaming deterministic simulated telemetry (SIMULATED) across 28 universal benchmark schemas.',
         read: false,
         created_at: now,
       },
@@ -931,13 +969,29 @@ class IndustrialDatabase {
         if (!parsed.dataset_sources || parsed.dataset_sources.length < defaults.dataset_sources.length) {
           this.data.dataset_sources = defaults.dataset_sources;
         }
+        const existingFactoryIds = new Set((this.data.factories || []).map((f) => f.factory_id));
+        for (const f of defaults.factories) {
+          if (!existingFactoryIds.has(f.factory_id)) this.data.factories.push(f);
+        }
         const existingDsIds = new Set((this.data.datasets || []).map((d) => d.dataset_id));
         for (const ds of defaults.datasets) {
           if (!existingDsIds.has(ds.dataset_id)) this.data.datasets.push(ds);
         }
         const existingMachineIds = new Set((this.data.machines || []).map((m) => m.machine_id));
+        const addedMachineIds = new Set<string>();
         for (const m of defaults.machines) {
-          if (!existingMachineIds.has(m.machine_id)) this.data.machines.push(m);
+          if (!existingMachineIds.has(m.machine_id)) {
+            this.data.machines.push(m);
+            addedMachineIds.add(m.machine_id);
+          }
+        }
+        const existingSensorIds = new Set((this.data.sensors || []).map((s) => s.sensor_id));
+        for (const s of defaults.sensors) {
+          if (!existingSensorIds.has(s.sensor_id)) this.data.sensors.push(s);
+        }
+        if (addedMachineIds.size > 0) {
+          const extraReadings = defaults.sensor_readings.filter((r) => addedMachineIds.has(r.machine_id));
+          this.data.sensor_readings.push(...extraReadings);
         }
         const existingModelIds = new Set((this.data.machine_3d_models || []).map((m) => m.model_id));
         for (const mod of defaults.machine_3d_models) {

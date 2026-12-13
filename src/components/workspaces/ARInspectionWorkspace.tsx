@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Camera, CheckCircle2, Info, Smartphone, ShieldAlert, VideoOff } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Camera, CheckCircle2, Database, Info, Link2, Smartphone, ShieldAlert, Sparkles, VideoOff } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { Machine3DViewer } from '../three/Machine3DViewer';
 
@@ -36,13 +36,34 @@ export const ARInspectionWorkspace: React.FC = () => {
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [capturedSnapshot, setCapturedSnapshot] = useState<string | null>(null);
   const [modelScale, setModelScale] = useState(1.0);
+  const [selectedDatasetId, setSelectedDatasetId] = useState<string>('DS-CWRU');
+  const [datasetBusy, setDatasetBusy] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
   const machines = data?.machines || [];
+  const datasets = data?.datasets || [];
   const machine = machines.find((m) => m.machine_id === selectedMachineId) || machines[0];
   const components = (data?.machine_components || []).filter((c) => c.machine_id === machine?.machine_id);
   const activeVisualizations = (data?.spatial_fault_visualizations || []).filter((v) => v.machine_id === machine?.machine_id);
+
+  const linkedMachinesForDataset = useMemo(
+    () => machines.filter((m) => (m.associated_datasets || []).includes(selectedDatasetId)),
+    [machines, selectedDatasetId]
+  );
+
+  const selectedDataset = useMemo(
+    () => datasets.find((d) => d.dataset_id === selectedDatasetId) || datasets[0],
+    [datasets, selectedDatasetId]
+  );
+
+  useEffect(() => {
+    if (!machine) return;
+    const belongs = components.some((c) => c.component_id === selectedComponentId);
+    if (!belongs && components[0]) {
+      setSelectedComponentId(components[0].component_id);
+    }
+  }, [machine?.machine_id, components, selectedComponentId, setSelectedComponentId]);
 
   useEffect(() => {
     let mounted = true;
@@ -79,6 +100,46 @@ export const ARInspectionWorkspace: React.FC = () => {
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
+
+  const handleBindDatasetInAr = async () => {
+    if (!machine || !selectedDatasetId) return;
+    setDatasetBusy(true);
+    try {
+      const res = await apiFetch<{
+        machine: { machine_id: string; name: string; health_score: number; operational_state: string };
+      }>(`/api/machines/${machine.machine_id}/bind-dataset`, {
+        method: 'POST',
+        body: JSON.stringify({ dataset_id: selectedDatasetId, sample_mode: 'dataset_driven' }),
+      });
+      await refreshData();
+      pushToast(
+        res.machine.operational_state === 'critical' ? 'error' : 'warning',
+        `AR Twin Bound to ${selectedDatasetId}`,
+        `${res.machine.machine_id} (${res.machine.name}): Health ${res.machine.health_score}% (${res.machine.operational_state.toUpperCase()}).`
+      );
+    } catch (err) {
+      pushToast('error', 'AR Dataset Bind Failed', err instanceof Error ? err.message : 'Sign in required.');
+    } finally {
+      setDatasetBusy(false);
+    }
+  };
+
+  const handleExtractDatasetSamples = async () => {
+    if (!selectedDatasetId) return;
+    setDatasetBusy(true);
+    try {
+      const res = await apiFetch<{ samples_count: number }>(`/api/datasets/${selectedDatasetId}/extract-realistic`, {
+        method: 'POST',
+        body: JSON.stringify({ sample_count: 240 }),
+      });
+      await refreshData();
+      pushToast('success', 'Dataset Samples Ready in AR', `Extracted ${res.samples_count} benchmark records for ${selectedDatasetId}.`);
+    } catch (err) {
+      pushToast('error', 'Extraction Failed', err instanceof Error ? err.message : 'Sign in required.');
+    } finally {
+      setDatasetBusy(false);
+    }
+  };
 
   const handleStartSession = async () => {
     if (!machine) return;
@@ -168,7 +229,7 @@ export const ARInspectionWorkspace: React.FC = () => {
       });
       setNoteText('');
       await refreshData();
-      pushToast('success', 'Note Saved', 'Inspection note persisted to MongoDB/store.');
+      pushToast('success', 'Note Saved', 'Inspection note persisted to store.');
     } catch (err) {
       pushToast('error', 'Save Failed', err instanceof Error ? err.message : 'Failed to save note');
     }
@@ -182,7 +243,7 @@ export const ARInspectionWorkspace: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-[#F8FAFC]">AR Machine Inspection</h1>
           <p className="text-xs text-[#94A3B8] mt-0.5">
-            WebXR capability probe · Honest 3D spatial fallback when WebXR hit-test is unavailable · User-authorized camera evidence
+            All {machines.length} backend assets & {datasets.length} benchmark datasets · WebXR capability probe · 3D spatial fallback & camera evidence
           </p>
         </div>
 
@@ -190,22 +251,91 @@ export const ARInspectionWorkspace: React.FC = () => {
           <select
             value={machine.machine_id}
             onChange={(e) => setSelectedMachineId(e.target.value)}
-            className="bg-[#172437] border border-slate-800 rounded px-3 py-1.5 text-xs text-[#F8FAFC]"
+            className="bg-[#172437] border border-slate-700 rounded px-3 py-1.5 text-xs text-[#F8FAFC] max-w-xs"
           >
-            {machines.slice(0, 3).map((m) => (
+            {machines.map((m) => (
               <option key={m.machine_id} value={m.machine_id}>
-                {m.machine_id} — {m.name}
+                {m.machine_id} — {m.name} ({m.health_score}%)
               </option>
             ))}
           </select>
 
           <button
             onClick={handleStartSession}
-            className="px-3.5 py-1.5 rounded bg-[#00C8E8] text-[#0B1220] text-xs font-semibold whitespace-nowrap"
+            className="px-3.5 py-1.5 rounded bg-[#00C8E8] text-[#0B1220] text-xs font-semibold whitespace-nowrap cursor-pointer"
           >
             {sessionId ? `Active Session: ${sessionId}` : 'Start AR Inspection Session'}
           </button>
         </div>
+      </div>
+
+      {/* All 28 Datasets Integration Bar for AR Inspection */}
+      <div className="bg-[#172437] border border-slate-800/80 rounded-lg p-3.5 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 font-mono uppercase text-[11px] text-[#00C8E8]">
+              <Database className="w-3.5 h-3.5" /> All {datasets.length} Datasets AR Switcher:
+            </span>
+            <select
+              value={selectedDatasetId}
+              onChange={(e) => setSelectedDatasetId(e.target.value)}
+              className="bg-[#0B1220] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-[#F8FAFC] max-w-sm"
+            >
+              {datasets.map((ds) => (
+                <option key={ds.dataset_id} value={ds.dataset_id}>
+                  {ds.dataset_id} · {ds.short_name} ({ds.modality_category || ds.modality}) — {ds.ingested_samples} samples
+                </option>
+              ))}
+            </select>
+
+            <button
+              onClick={handleBindDatasetInAr}
+              disabled={datasetBusy}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#00C8E8] text-[#0B1220] font-semibold hover:bg-[#38BDF8] disabled:opacity-50 cursor-pointer"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              {datasetBusy ? 'Applying...' : `Bind to ${machine.machine_id} in AR`}
+            </button>
+
+            <button
+              onClick={handleExtractDatasetSamples}
+              disabled={datasetBusy}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#0B1220] border border-[#F59E0B]/60 text-[#F59E0B] hover:bg-[#F59E0B]/10 disabled:opacity-50 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Extract Schema Batch
+            </button>
+          </div>
+
+          {linkedMachinesForDataset.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-[#94A3B8]">Linked Machines:</span>
+              {linkedMachinesForDataset.map((lm) => (
+                <button
+                  key={lm.machine_id}
+                  onClick={() => setSelectedMachineId(lm.machine_id)}
+                  className={`px-2 py-0.5 rounded border font-mono cursor-pointer ${
+                    lm.machine_id === machine.machine_id
+                      ? 'bg-[#00C8E8]/20 border-[#00C8E8] text-[#00C8E8]'
+                      : 'bg-[#0B1220] border-slate-700 text-[#CBD5E1] hover:border-[#00C8E8]'
+                  }`}
+                >
+                  {lm.machine_id}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        {selectedDataset && (
+          <div className="text-[11px] text-[#94A3B8] flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/70 pt-2">
+            <span>
+              <strong className="text-[#F8FAFC]">{selectedDataset.name}</strong> · {selectedDataset.verified_samples_label}
+            </span>
+            <span className="font-mono text-[#00C8E8]">
+              Provenance: {selectedDataset.provenance || 'UNAVAILABLE'} · Status: {selectedDataset.dataset_status}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Honest Device & WebXR Capability Banner */}
@@ -231,7 +361,7 @@ export const ARInspectionWorkspace: React.FC = () => {
           {!cameraActive ? (
             <button
               onClick={handleRequestCamera}
-              className="px-3 py-1.5 rounded border border-slate-700 bg-[#172437] text-xs text-[#F8FAFC] hover:border-[#00C8E8] inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="px-3 py-1.5 rounded border border-slate-700 bg-[#172437] text-xs text-[#F8FAFC] hover:border-[#00C8E8] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <Camera className="w-3.5 h-3.5 text-[#00C8E8]" />
               Authorize Camera Snapshot
@@ -239,7 +369,7 @@ export const ARInspectionWorkspace: React.FC = () => {
           ) : (
             <button
               onClick={handleStopCamera}
-              className="px-3 py-1.5 rounded border border-[#EF4444]/50 bg-[#EF4444]/10 text-xs text-[#EF4444] inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="px-3 py-1.5 rounded border border-[#EF4444]/50 bg-[#EF4444]/10 text-xs text-[#EF4444] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <VideoOff className="w-3.5 h-3.5" />
               Stop Camera
@@ -264,7 +394,7 @@ export const ARInspectionWorkspace: React.FC = () => {
                 <button
                   onClick={handleCaptureEvidence}
                   disabled={!sessionId}
-                  className="px-3 py-1 rounded bg-[#00C8E8] text-[#0B1220] font-semibold disabled:opacity-40"
+                  className="px-3 py-1 rounded bg-[#00C8E8] text-[#0B1220] font-semibold disabled:opacity-40 cursor-pointer"
                 >
                   Capture Inspection Photo
                 </button>
@@ -293,6 +423,42 @@ export const ARInspectionWorkspace: React.FC = () => {
             <h3 className="text-sm font-semibold text-[#F8FAFC]">Inspection Controls & Field Notes</h3>
           </div>
 
+          <div className="bg-[#0B1220] border border-slate-800 rounded p-3 text-xs space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[#00C8E8]">{machine.machine_id} · {machine.machine_type}</span>
+              <span className={`font-mono uppercase text-[10px] px-1.5 py-0.5 rounded ${
+                machine.operational_state === 'critical'
+                  ? 'bg-[#EF4444]/20 text-[#EF4444]'
+                  : machine.operational_state === 'warning'
+                    ? 'bg-[#F59E0B]/20 text-[#F59E0B]'
+                    : 'bg-[#22C55E]/20 text-[#22C55E]'
+              }`}>
+                {machine.operational_state}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5 font-mono text-[11px] text-[#F8FAFC]">
+              <div>
+                <div className="text-[10px] text-[#94A3B8]">Health</div>
+                <div>{machine.health_score}%</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[#94A3B8]">Vib</div>
+                <div>{machine.vibration}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[#94A3B8]">Temp</div>
+                <div>{machine.temperature}°C</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[#94A3B8]">RPM</div>
+                <div>{machine.rpm}</div>
+              </div>
+            </div>
+            <div className="text-[11px] text-[#94A3B8]">
+              Bound Datasets: {(machine.associated_datasets || []).join(', ') || 'None'}
+            </div>
+          </div>
+
           <label className="block text-xs text-[#94A3B8] space-y-1">
             <span>Explode / Scale Inspection Offset ({modelScale.toFixed(2)}x)</span>
             <input
@@ -318,7 +484,7 @@ export const ARInspectionWorkspace: React.FC = () => {
             <button
               onClick={handleSaveNote}
               disabled={!sessionId || !noteText.trim()}
-              className="w-full py-2 rounded bg-[#3478F6] hover:bg-[#2563EB] text-white text-xs font-semibold disabled:opacity-40"
+              className="w-full py-2 rounded bg-[#3478F6] hover:bg-[#2563EB] text-white text-xs font-semibold disabled:opacity-40 cursor-pointer"
             >
               {sessionId ? 'Save Inspection Note' : 'Start Session Above to Log Notes'}
             </button>
