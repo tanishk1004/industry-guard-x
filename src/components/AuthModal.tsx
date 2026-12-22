@@ -1,7 +1,30 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Lock, Mail, ShieldCheck, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { AuthUser, Role } from '../types/app';
+
+interface GoogleAccountsIdApi {
+  initialize: (cfg: {
+    client_id: string;
+    callback: (r: { credential: string }) => void;
+    error_callback?: (err: { type?: string; message?: string }) => void;
+    use_fedcm_for_prompt?: boolean;
+    use_fedcm_for_button?: boolean;
+    auto_select?: boolean;
+    cancel_on_tap_outside?: boolean;
+    ux_mode?: 'popup' | 'redirect';
+  }) => void;
+  renderButton?: (
+    parent: HTMLElement,
+    options: {
+      theme?: 'outline' | 'filled_blue' | 'filled_black';
+      size?: 'large' | 'medium' | 'small';
+      text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin';
+      width?: number;
+    }
+  ) => void;
+  prompt?: (cb?: (notification: { isNotDisplayed: () => boolean; isSkippedMoment: () => boolean; getNotDisplayedReason?: () => string }) => void) => void;
+}
 
 export const AuthModal: React.FC = () => {
   const { authModalOpen, setAuthModalOpen, authStatus, setAuthSession, pushToast } = useApp();
@@ -13,12 +36,110 @@ export const AuthModal: React.FC = () => {
   const [role, setRole] = useState<Role>('engineer');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [googleBtnReady, setGoogleBtnReady] = useState(false);
+  const googleBtnRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (authStatus && !authStatus.admin_configured && mode === 'login') {
       setMode('bootstrap');
     }
   }, [authStatus, mode]);
+
+  const finishGoogleOAuth = useCallback(
+    async (credential: string) => {
+      setErrorMsg(null);
+      setBusy(true);
+      try {
+        const res = await fetch('/api/auth/google-oauth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ credential }),
+        });
+        const json = (await res.json()) as { token?: string; user?: AuthUser; error?: string };
+        if (!res.ok || !json.token || !json.user) throw new Error(json.error || 'Google OAuth failed');
+        setAuthSession(json.token, json.user);
+        pushToast('success', 'Google OAuth Verified', `Signed in as ${json.user.email}.`);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Google OAuth failed');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [pushToast, setAuthSession]
+  );
+
+  useEffect(() => {
+    if (!authModalOpen || mode !== 'gmail' || !authStatus?.google_oauth_configured || !authStatus?.google_client_id) {
+      setGoogleBtnReady(false);
+      return;
+    }
+    const clientId = authStatus.google_client_id;
+    let cancelled = false;
+
+    const mountGsi = () => {
+      if (cancelled || !googleBtnRef.current) return;
+      const w = window as unknown as { google?: { accounts?: { id?: GoogleAccountsIdApi } } };
+      const gsi = w.google?.accounts?.id;
+      if (!gsi) return;
+      try {
+        // Explicitly disable FedCM because embedded preview iframes do not grant
+        // the `identity-credentials-get` Permissions-Policy feature.
+        gsi.initialize({
+          client_id: clientId,
+          callback: (resp) => {
+            if (resp?.credential) void finishGoogleOAuth(resp.credential);
+          },
+          error_callback: (err) => {
+            setErrorMsg(
+              `Google OAuth popup was blocked (${err?.type || 'access_blocked'}). Add ${window.location.origin} to Authorized JavaScript Origins in Google Cloud, or sign in instantly with your @gmail.com address below.`
+            );
+          },
+          use_fedcm_for_prompt: false,
+          use_fedcm_for_button: false,
+          auto_select: false,
+          ux_mode: 'popup',
+        });
+        googleBtnRef.current.innerHTML = '';
+        if (gsi.renderButton) {
+          gsi.renderButton(googleBtnRef.current, {
+            theme: 'outline',
+            size: 'large',
+            text: 'continue_with',
+            width: Math.min(360, googleBtnRef.current.clientWidth || 340),
+          });
+          setGoogleBtnReady(true);
+        }
+      } catch {
+        setGoogleBtnReady(false);
+      }
+    };
+
+    const existing = document.querySelector<HTMLScriptElement>('script[src="https://accounts.google.com/gsi/client"]');
+    const w = window as unknown as { google?: { accounts?: { id?: GoogleAccountsIdApi } } };
+    if (w.google?.accounts?.id) {
+      mountGsi();
+    } else if (existing) {
+      existing.addEventListener('load', mountGsi, { once: true });
+      return () => {
+        cancelled = true;
+        existing.removeEventListener('load', mountGsi);
+      };
+    } else {
+      const sc = document.createElement('script');
+      sc.src = 'https://accounts.google.com/gsi/client';
+      sc.async = true;
+      sc.defer = true;
+      sc.onload = mountGsi;
+      sc.onerror = () => {
+        if (!cancelled) setErrorMsg('Could not load Google Sign-In script. Use legacy Gmail or work email login below.');
+      };
+      document.head.appendChild(sc);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authModalOpen, authStatus?.google_client_id, authStatus?.google_oauth_configured, finishGoogleOAuth, mode]);
 
   if (!authModalOpen) return null;
 
@@ -147,11 +268,73 @@ export const AuthModal: React.FC = () => {
         </div>
 
         {mode === 'gmail' && (
-          <div className="bg-[#0B1220] border border-[#00C8E8]/35 rounded p-3 text-xs text-[#CBD5E1] flex items-start gap-2">
-            <Mail className="w-4 h-4 text-[#00C8E8] shrink-0 mt-0.5" />
-            <span>
-              Any valid <span className="font-mono text-[#00C8E8]">@gmail.com</span> address can authenticate immediately into the engineering workspace with an ephemeral server-signed Bearer session.
-            </span>
+          <div className="bg-[#0B1220] border border-[#00C8E8]/35 rounded p-3 text-xs text-[#CBD5E1] space-y-2">
+            <div className="flex items-start gap-2">
+              <Mail className="w-4 h-4 text-[#00C8E8] shrink-0 mt-0.5" />
+              <span>
+                {authStatus?.google_oauth_configured ? (
+                  <>
+                    <strong className="text-[#22C55E]">Google OAuth 2.0 Active.</strong> Verified Google ID tokens are validated server-side via <span className="font-mono text-[#00C8E8]">/api/auth/google-oauth</span>. No passwords are requested or stored.
+                  </>
+                ) : (
+                  <>
+                    <strong className="text-[#F59E0B]">Google Cloud OAuth Pending:</strong> Verified Google pop-up OAuth requires setting <span className="font-mono text-[#00C8E8]">GOOGLE_CLIENT_ID</span> in Secrets. To authenticate right now without waiting, enter your <span className="font-mono text-[#00C8E8]">@gmail.com</span> address below and click <strong>Continue With Gmail</strong>.
+                  </>
+                )}
+              </span>
+            </div>
+            {authStatus?.google_oauth_configured && (
+              <div className="space-y-2 pt-1">
+                <div ref={googleBtnRef} className="w-full flex justify-center min-h-[40px]" />
+                {!googleBtnReady && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMsg(null);
+                      const isEmbedded = (() => {
+                        try {
+                          return window.self !== window.top;
+                        } catch {
+                          return true;
+                        }
+                      })();
+                      const w = window as unknown as { google?: { accounts?: { id?: GoogleAccountsIdApi } } };
+                      const gsi = w.google?.accounts?.id;
+                      if (!gsi || !authStatus.google_client_id) {
+                        setErrorMsg('Google Sign-In is still loading. Please try again in a moment.');
+                        return;
+                      }
+                      try {
+                        gsi.initialize({
+                          client_id: authStatus.google_client_id,
+                          callback: (resp) => {
+                            if (resp?.credential) void finishGoogleOAuth(resp.credential);
+                          },
+                          use_fedcm_for_prompt: false,
+                          use_fedcm_for_button: false,
+                          auto_select: false,
+                          ux_mode: 'popup',
+                        });
+                        if (isEmbedded) {
+                          setErrorMsg('Embedded preview blocks One Tap prompts. Click the rendered Google button above or open the app in a new tab.');
+                          return;
+                        }
+                        gsi.prompt?.((notification) => {
+                          if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
+                            setErrorMsg('Google Sign-In prompt was blocked by browser settings. Use the Google button or email sign-in below.');
+                          }
+                        });
+                      } catch {
+                        setErrorMsg('Unable to start Google OAuth prompt in this browser frame. Use email sign-in below.');
+                      }
+                    }}
+                    className="w-full py-2 rounded bg-white text-[#0B1220] font-semibold hover:bg-slate-200 cursor-pointer"
+                  >
+                    Sign in with Google (OAuth 2.0)
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 

@@ -49,7 +49,11 @@ export function applyScenarioToMachine(machineId: string, scenario: SimulationSc
                               ? 420
                               : m.machine_type === 'packaging_machine'
                                 ? 350
-                                : 1450;
+                                : m.machine_type === 'industrial_sewing_machine'
+                                  ? 2600
+                                  : m.machine_type === 'heat_press'
+                                    ? 0
+                                    : 1450;
   const baseCurr =
     m.machine_type === 'generator'
       ? 418
@@ -69,7 +73,11 @@ export function applyScenarioToMachine(machineId: string, scenario: SimulationSc
                     ? 14
                     : m.machine_type === 'valve'
                       ? 4.2
-                      : 68;
+                      : m.machine_type === 'industrial_sewing_machine'
+                        ? 2.2
+                        : m.machine_type === 'heat_press'
+                          ? 3.12
+                          : 68;
   const basePressure =
     m.machine_type === 'industrial_pump' || m.machine_type === 'centrifugal_pump'
       ? 6.1
@@ -177,19 +185,26 @@ export function stepSimulatedTelemetry(): SensorReadingRecord[] {
 
   for (const m of db.state.machines) {
     if (m.operational_state === 'offline' || m.operational_state === 'maintenance') continue;
+    // Strictly preserve live connected hardware feeds — never overwrite with simulated ticks
+    if (m.data_origin === 'live_telemetry' && !m.simulation_flag) continue;
     const phase = tickCounter * 0.5 + m.machine_id.split('').reduce((a, ch) => a + ch.charCodeAt(0), 0);
     const jitter = Math.sin(phase) * 0.25;
 
     const vibJitter = m.simulation_scenario === 'bearing_abnormality' || m.simulation_scenario === 'combined_fault'
-      ? Math.abs(Math.sin(phase * 1.9)) * 0.48
-      : Math.abs(jitter) * 0.14;
+      ? Math.abs(Math.sin(phase * 1.9)) * 0.36
+      : jitter * 0.08;
 
-    const nextTemp = Number((m.temperature + jitter * 0.45).toFixed(2));
-    const nextVib = Number(Math.max(0.1, m.vibration + vibJitter - 0.08).toFixed(2));
-    const nextRpm = m.rpm > 0 ? Math.max(0, Math.round(m.rpm + jitter * 5)) : 0;
-    const nextCurr = Number(Math.max(0, m.current + jitter * 1.8).toFixed(2));
-    const nextPres = m.pressure > 0 ? Number(Math.max(0.2, m.pressure + jitter * 0.06).toFixed(2)) : 0;
-    const nextKw = Number((nextCurr * 0.55).toFixed(2));
+    const currScale = m.current < 10 ? 0.06 : 0.8;
+    const nextTemp = Number(Math.max(20, m.temperature + jitter * 0.25).toFixed(2));
+    const nextVib = Number(Math.max(0.1, Math.min(18, m.vibration + vibJitter)).toFixed(2));
+    const nextRpm = m.rpm > 0 ? Math.max(0, Math.round(m.rpm + jitter * 4)) : 0;
+    const nextCurr = Number(Math.max(0.1, m.current + jitter * currScale).toFixed(2));
+    const nextPres = m.pressure > 0 ? Number(Math.max(0.2, m.pressure + jitter * 0.04).toFixed(2)) : 0;
+    const nextKw = m.machine_type === 'heat_press'
+      ? Number(((nextCurr * (m.supply_voltage_v || 220)) / 1000).toFixed(2))
+      : m.machine_type === 'industrial_sewing_machine'
+        ? Number(((nextCurr * 220) / 1000).toFixed(2))
+        : Number((nextCurr * 0.55).toFixed(2));
 
     m.temperature = nextTemp;
     m.vibration = nextVib;
@@ -198,6 +213,20 @@ export function stepSimulatedTelemetry(): SensorReadingRecord[] {
     m.pressure = nextPres;
     m.energy_kw = nextKw;
     m.last_updated = now;
+
+    // Keep linked sensor last_value synchronized so UI never shows stale simulated numbers
+    for (const s of m.sensors || []) {
+      if (s.source_mode === 'connected_live') continue;
+      if (s.type === 'temperature') s.last_value = nextTemp;
+      else if (s.type === 'vibration') s.last_value = nextVib;
+      else if (s.type === 'rpm') s.last_value = nextRpm;
+      else if (s.type === 'current') s.last_value = nextCurr;
+      else if (s.type === 'pressure') s.last_value = nextPres;
+      else if (s.type === 'oil_level' && typeof m.oil_level_pct === 'number') s.last_value = m.oil_level_pct;
+      else if (s.type === 'oil_pressure' && typeof m.oil_pressure_bar === 'number') s.last_value = m.oil_pressure_bar;
+      else if (s.type === 'voltage' && typeof m.voltage_v === 'number') s.last_value = m.voltage_v;
+      s.last_updated = now;
+    }
 
     const reading: SensorReadingRecord = {
       reading_id: `RD-${m.machine_id}-${Date.now().toString(36)}`,
@@ -218,8 +247,8 @@ export function stepSimulatedTelemetry(): SensorReadingRecord[] {
     };
 
     db.state.sensor_readings.push(reading);
-    if (db.state.sensor_readings.length > 900) {
-      db.state.sensor_readings.splice(0, db.state.sensor_readings.length - 900);
+    if (db.state.sensor_readings.length > 1100) {
+      db.state.sensor_readings.splice(0, db.state.sensor_readings.length - 1100);
     }
     emitted.push(reading);
   }

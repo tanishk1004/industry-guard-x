@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, CheckCircle2, Database, Info, Link2, Smartphone, ShieldAlert, Sparkles, VideoOff } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { Machine3DViewer } from '../three/Machine3DViewer';
+import { Machine3DViewer, TwinViewMode } from '../three/Machine3DViewer';
 
 interface ARCapabilities {
   checked: boolean;
@@ -38,6 +38,8 @@ export const ARInspectionWorkspace: React.FC = () => {
   const [modelScale, setModelScale] = useState(1.0);
   const [selectedDatasetId, setSelectedDatasetId] = useState<string>('DS-CWRU');
   const [datasetBusy, setDatasetBusy] = useState(false);
+  const [viewMode, setViewMode] = useState<TwinViewMode>('heatmap');
+  const [explodeFactor, setExplodeFactor] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
@@ -247,6 +249,78 @@ export const ARInspectionWorkspace: React.FC = () => {
           </p>
         </div>
 
+        {(typeof machine.oil_level_pct === 'number' && machine.oil_level_pct <= 40) && (
+          <div className="w-full bg-[#F59E0B]/15 border border-[#F59E0B]/70 rounded-lg px-3 py-2 text-xs text-[#F59E0B] flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold flex items-center gap-1.5">
+              <ShieldAlert className="w-4 h-4 shrink-0" />
+              WARNING: LOW LUBRICATION DETECTED — {machine.name} ({machine.oil_level_pct}% Oil Level)
+            </span>
+            <span className="font-mono text-[10px]">
+              SOURCE: {machine.simulation_flag ? 'SIMULATED' : 'CONNECTED_LIVE'} · ACTION: Inspect lubrication sump & oil line for leakage
+            </span>
+          </div>
+        )}
+
+        {machine.active_injected_faults && machine.active_injected_faults.length > 0 && (
+          <div className="w-full bg-[#EF4444]/15 border border-[#EF4444]/70 rounded-lg px-3 py-2 text-xs text-[#EF4444] flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold flex items-center gap-1.5">
+              <ShieldAlert className="w-4 h-4 shrink-0" />
+              AR FAULT SYNC: {machine.active_injected_faults.map((f) => `${f.fault_type.replace(/_/g, ' ')} (${f.component_id})`).join(' · ')}
+            </span>
+            <span className="font-mono text-[10px]">
+              SIMULATED FAULT · T: {machine.temperature}°C · V: {machine.vibration} mm/s · Oil: {machine.oil_level_pct ?? '--'}%
+            </span>
+          </div>
+        )}
+
+        {/* Module 14: Voice-Controlled AR/VR Command Bar */}
+        <div className="w-full bg-[#0B1220] border border-[#00C8E8]/35 rounded-lg px-3 py-2 flex flex-wrap items-center gap-2 text-[11px]">
+          <span className="font-mono text-[#00C8E8] font-semibold">VOICE AR:</span>
+          {[
+            { label: 'Open machine', run: () => { setViewMode('exploded'); setExplodeFactor(0.75); pushToast('info', 'Voice Command Confirmed', 'Opened exploded assembly view.'); } },
+            { label: 'Show internal', run: () => { setViewMode('xray'); setExplodeFactor(0); pushToast('info', 'Voice Command Confirmed', 'Switched to X-Ray internal inspection.'); } },
+            { label: 'Highlight motor', run: () => { const c = components.find((x) => /motor|stator|servo/i.test(x.component_name + x.component_type)); if (c) setSelectedComponentId(c.component_id); pushToast('info', 'Voice Command Confirmed', c ? `Highlighted ${c.component_name}.` : 'No motor mesh mapped.'); } },
+            { label: 'Display bearing', run: () => { const c = components.find((x) => /bearing|shaft/i.test(x.component_name + x.component_type)); if (c) setSelectedComponentId(c.component_id); pushToast('info', 'Voice Command Confirmed', c ? `Focused ${c.component_name}.` : 'No bearing mesh mapped.'); } },
+            { label: 'Live temperature', run: () => pushToast('info', 'Live Telemetry Readout', `${machine.machine_id} temp: ${machine.temperature}°C · vib: ${machine.vibration} mm/s (${machine.simulation_flag ? 'SIMULATED' : 'LIVE'}).`) },
+            { label: 'Start inspection', run: () => void handleStartSession() },
+          ].map((cmd) => (
+            <button
+              key={cmd.label}
+              onClick={cmd.run}
+              className="px-2 py-1 rounded bg-[#172437] border border-slate-700 text-[#CBD5E1] hover:border-[#00C8E8] cursor-pointer"
+            >
+              "{cmd.label}"
+            </button>
+          ))}
+          <button
+            onClick={() => {
+              const SR = (window as unknown as { SpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; start: () => void }; webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; start: () => void } }).SpeechRecognition ||
+                (window as unknown as { webkitSpeechRecognition?: new () => { lang: string; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; start: () => void } }).webkitSpeechRecognition;
+              if (!SR) {
+                pushToast('warning', 'Speech API Unavailable', 'Use the quick voice command buttons on the left.');
+                return;
+              }
+              const rec = new SR();
+              rec.lang = 'en-US';
+              rec.onresult = (ev) => {
+                const txt = (ev.results?.[0]?.[0]?.transcript || '').toLowerCase();
+                if (txt.includes('open')) { setViewMode('exploded'); setExplodeFactor(0.75); }
+                else if (txt.includes('internal')) { setViewMode('xray'); setExplodeFactor(0); }
+                else if (txt.includes('motor')) { const c = components.find((x) => /motor|stator|servo/i.test(x.component_name)); if (c) setSelectedComponentId(c.component_id); }
+                else if (txt.includes('bearing')) { const c = components.find((x) => /bearing|shaft/i.test(x.component_name)); if (c) setSelectedComponentId(c.component_id); }
+                else if (txt.includes('temp')) { pushToast('info', 'Temperature Readout', `${machine.machine_id}: ${machine.temperature}°C`); return; }
+                else if (txt.includes('inspect')) { void handleStartSession(); return; }
+                pushToast('info', 'AR Voice Executed', `Command: "${txt}"`);
+              };
+              rec.start();
+              pushToast('info', 'AR Mic Listening', 'Speak: Open machine, Show internal, Highlight motor, Display bearing, Live temperature.');
+            }}
+            className="px-2.5 py-1 rounded bg-[#00C8E8] text-[#0B1220] font-bold cursor-pointer ml-auto"
+          >
+            Listen (Mic)
+          </button>
+        </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={machine.machine_id}
@@ -412,8 +486,10 @@ export const ARInspectionWorkspace: React.FC = () => {
             selectedComponentId={selectedComponentId}
             onSelectComponent={setSelectedComponentId}
             visualizations={activeVisualizations}
-            viewMode="heatmap"
-            explodeFactor={(modelScale - 1) * 0.5}
+            viewMode={viewMode}
+            onChangeViewMode={setViewMode}
+            explodeFactor={explodeFactor || (modelScale - 1) * 0.5}
+            onChangeExplodeFactor={setExplodeFactor}
           />
         </div>
 

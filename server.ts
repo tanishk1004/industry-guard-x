@@ -53,6 +53,24 @@ import {
 import { answerCopilotQuery } from './server/services/copilotService.ts';
 import { validateAndMaterializeSpatialVisualizations } from './server/services/spatialService.ts';
 import {
+  FAULT_SCENARIO_CATALOG,
+  getHealthyBaseline,
+  runAutomatedMachineTestSuite,
+  runIndependentFaultDetector,
+  simulateFaultInjection,
+} from './server/services/faultSimulationEngine.ts';
+import {
+  buildMachineDigitalPassport,
+  buildPredictionTimeline,
+  buildRootCauseDependencyGraph,
+  buildSecurityPosture,
+  buildSparePartsPlan,
+  computeAutonomousIntelligence,
+  generateFaultScenariosForMachine,
+  queryIndustrialKnowledge,
+  runPhysicsSimulation,
+} from './server/services/phase2Engine.ts';
+import {
   extractRealisticDatasetDemoBatch,
   processUploadedArchiveOrFile,
   registerUploadedCadFile,
@@ -66,7 +84,9 @@ import {
   transcribeAudioBuffer,
 } from './server/services/voiceService.ts';
 import { UNIVERSAL_COMPONENT_CATEGORIES, UNIVERSAL_MACHINE_TYPES } from './server/db/universalRegistry.ts';
-import { Role, UniversalMachineType } from './server/types.ts';
+import { EXTENDED_SECTOR_MACHINE_TYPES, LAYER_DEFINITIONS } from './server/db/garmentMachines.ts';
+import { DiagnosticFaultScenario, runMachineSpecificDiagnosis } from './server/services/faultDiagnosisEngine.ts';
+import { Role, SensorProtocol, UniversalMachineType } from './server/types.ts';
 
 const PORT = 3000;
 
@@ -123,7 +143,36 @@ async function startServer() {
     });
   };
 
+  const presenceMap = new Map<
+    string,
+    {
+      client_id: string;
+      user_id?: string;
+      email: string;
+      name: string;
+      role: string;
+      active_machine_id?: string;
+      active_workspace?: string;
+      connected_at: string;
+    }
+  >();
+
+  const broadcastPresence = () => {
+    broadcastWs('user:presence', { users: Array.from(presenceMap.values()) });
+  };
+
   wss.on('connection', (socket) => {
+    const clientId = `WS-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    presenceMap.set(clientId, {
+      client_id: clientId,
+      email: 'guest@local-viewer',
+      name: 'Observer Session',
+      role: 'viewer',
+      active_machine_id: 'M001',
+      active_workspace: 'dashboard',
+      connected_at: new Date().toISOString(),
+    });
+
     socket.send(
       JSON.stringify({
         event: 'telemetry:init',
@@ -131,10 +180,46 @@ async function startServer() {
           machines: db.state.machines,
           recent_readings: db.state.sensor_readings.slice(-60),
           simulation_flag: true,
+          client_id: clientId,
+          presence_users: Array.from(presenceMap.values()),
         },
         timestamp: new Date().toISOString(),
       })
     );
+    broadcastPresence();
+
+    socket.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(String(raw)) as {
+          type?: string;
+          user_id?: string;
+          email?: string;
+          name?: string;
+          role?: string;
+          active_machine_id?: string;
+          active_workspace?: string;
+        };
+        if (msg.type === 'presence:update') {
+          const cur = presenceMap.get(clientId);
+          if (cur) {
+            if (msg.email) cur.email = String(msg.email).slice(0, 120);
+            if (msg.name) cur.name = String(msg.name).slice(0, 80);
+            if (msg.role) cur.role = String(msg.role).slice(0, 40);
+            if (msg.user_id) cur.user_id = String(msg.user_id).slice(0, 64);
+            if (msg.active_machine_id) cur.active_machine_id = String(msg.active_machine_id).slice(0, 32);
+            if (msg.active_workspace) cur.active_workspace = String(msg.active_workspace).slice(0, 48);
+            broadcastPresence();
+          }
+        }
+      } catch {
+        // Ignore malformed client message
+      }
+    });
+
+    socket.on('close', () => {
+      presenceMap.delete(clientId);
+      broadcastPresence();
+    });
   });
 
   // Real server-authoritative WebSocket telemetry loop (every 3s)
@@ -151,13 +236,20 @@ async function startServer() {
   // =========================================================================
   // AUTHENTICATION & RBAC ROUTES
   // =========================================================================
+  const isValidGoogleClientId = (id?: string | null): boolean =>
+    Boolean(id && /^[^\s]+\.apps\.googleusercontent\.com$/i.test(id.trim()));
+
   app.get('/api/auth/status', (req: AuthenticatedRequest, res) => {
+    const rawGoogleClientId = process.env.GOOGLE_CLIENT_ID?.trim() || null;
+    const googleValid = isValidGoogleClientId(rawGoogleClientId);
     res.json({
       admin_configured: hasAdminConfigured(),
       env_passcode_configured: Boolean(process.env.ADMIN_PASSCODE?.trim()),
       authenticated: Boolean(req.user),
       user: req.user || null,
       gemini_configured: Boolean(process.env.GEMINI_API_KEY?.trim() && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
+      google_oauth_configured: googleValid,
+      google_client_id: googleValid ? rawGoogleClientId : null,
       persistence_mode: process.env.MONGODB_URI ? 'MongoDB + Local Store' : 'Indexed Local Document Store (industrial_guard_x.json)',
     });
   });
@@ -299,7 +391,7 @@ async function startServer() {
   app.post('/api/auth/gmail-login', (req, res) => {
     const { email, name } = req.body as { email?: string; name?: string };
     const normalizedEmail = String(email || '').trim().toLowerCase();
-    if (!normalizedEmail || !/^[a-z0-9._%+-]+@gmail\.com$/i.test(normalizedEmail)) {
+    if (!normalizedEmail || !/^[a-z0-9._%+-]+@(gmail|googlemail)\.com$/i.test(normalizedEmail)) {
       res.status(400).json({
         error: 'Please enter a valid @gmail.com address to sign in with Gmail.',
       });
@@ -314,6 +406,7 @@ async function startServer() {
         email: normalizedEmail,
         name: (name || normalizedEmail.split('@')[0]).trim(),
         role: 'engineer',
+        extended_role: 'industrial_engineer',
         auth_provider: 'gmail',
         password_hash: hashPassword(crypto.randomBytes(24).toString('hex')),
         created_at: now,
@@ -330,6 +423,7 @@ async function startServer() {
       });
     } else {
       user.auth_provider = 'gmail';
+      if (!user.extended_role) user.extended_role = user.role === 'admin' ? 'admin' : 'industrial_engineer';
       if (name && name.trim()) user.name = name.trim();
       user.last_login_at = now;
       db.appendAudit({
@@ -351,6 +445,7 @@ async function startServer() {
         email: user.email,
         name: user.name,
         role: user.role,
+        extended_role: user.extended_role,
         auth_provider: user.auth_provider,
       },
     });
@@ -358,6 +453,92 @@ async function startServer() {
 
   app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
     res.json({ user: req.user });
+  });
+
+  // Real Google OAuth 2.0 ID-token verification (requires GOOGLE_CLIENT_ID env var)
+  app.post('/api/auth/google-oauth', async (req, res) => {
+    const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim();
+    if (!isValidGoogleClientId(googleClientId)) {
+      res.status(503).json({
+        error: 'GOOGLE_CLIENT_ID is missing or not a valid Google Cloud Web Client ID (must end with .apps.googleusercontent.com). Use Continue With Gmail below to sign in right now.',
+        code: 'OAUTH_NOT_CONFIGURED',
+      });
+      return;
+    }
+    const { credential } = req.body as { credential?: string };
+    if (!credential || typeof credential !== 'string') {
+      res.status(400).json({ error: 'Missing Google OAuth ID token credential.' });
+      return;
+    }
+    try {
+      const verifyResp = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
+      if (!verifyResp.ok) {
+        res.status(401).json({ error: 'Google ID token verification rejected by Google.' });
+        return;
+      }
+      const claims = (await verifyResp.json()) as {
+        aud?: string;
+        sub?: string;
+        email?: string;
+        email_verified?: string | boolean;
+        name?: string;
+        picture?: string;
+      };
+      if (claims.aud !== googleClientId) {
+        res.status(401).json({ error: 'Token audience mismatch for configured GOOGLE_CLIENT_ID.' });
+        return;
+      }
+      if (!claims.email || (claims.email_verified !== true && claims.email_verified !== 'true')) {
+        res.status(401).json({ error: 'Google account email is not verified.' });
+        return;
+      }
+      const email = claims.email.toLowerCase();
+      let user = db.state.users.find((u) => u.email.toLowerCase() === email);
+      if (!user) {
+        user = {
+          user_id: `USR-GO-${Date.now().toString(36)}`,
+          email,
+          name: claims.name || email.split('@')[0],
+          role: 'engineer',
+          extended_role: 'industrial_engineer',
+          auth_provider: 'google_oauth',
+          google_sub: claims.sub,
+          picture_url: claims.picture,
+          password_hash: 'OAUTH_GOOGLE_NO_PASSWORD',
+          created_at: new Date().toISOString(),
+          last_login_at: new Date().toISOString(),
+        };
+        db.state.users.push(user);
+      } else {
+        user.auth_provider = 'google_oauth';
+        user.google_sub = claims.sub;
+        user.picture_url = claims.picture;
+        user.last_login_at = new Date().toISOString();
+      }
+      db.appendAudit({
+        user_id: user.user_id,
+        user_email: user.email,
+        action: 'GOOGLE_OAUTH_LOGIN',
+        resource_type: 'auth',
+        resource_id: user.user_id,
+        details: `Verified Google OAuth 2.0 sign-in for ${user.email}`,
+      });
+      const token = signToken(user);
+      res.json({
+        token,
+        user: {
+          user_id: user.user_id,
+          email: user.email,
+          name: user.name,
+          role: user.role,
+          extended_role: user.extended_role,
+          auth_provider: user.auth_provider,
+          picture_url: user.picture_url,
+        },
+      });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to reach Google token verification endpoint.' });
+    }
   });
 
   app.post('/api/auth/logout', (req: AuthenticatedRequest, res) => {
@@ -402,9 +583,17 @@ async function startServer() {
       vr_training_sessions: db.state.vr_training_sessions,
       ar_inspection_sessions: db.state.ar_inspection_sessions,
       failure_simulations: db.state.failure_simulations.slice(0, 20),
-      audit_logs: db.state.audit_logs.slice(0, 40),
-      universal_machine_types: UNIVERSAL_MACHINE_TYPES,
+      audit_logs: db.state.audit_logs.slice(0, 60),
+      universal_machine_types: [...UNIVERSAL_MACHINE_TYPES, ...EXTENDED_SECTOR_MACHINE_TYPES],
       universal_component_categories: UNIVERSAL_COMPONENT_CATEGORIES,
+      sensor_gateways: db.state.sensor_gateways || [],
+      fault_diagnoses: (db.state.fault_diagnoses || []).slice(0, 40),
+      layer_definitions: LAYER_DEFINITIONS,
+      presence_users: Array.from(presenceMap.values()),
+      registry_plugins: db.state.registry_plugins || [],
+      fault_catalog: FAULT_SCENARIO_CATALOG,
+      fault_injections: (db.state.fault_injections || []).slice(0, 25),
+      machine_test_datasets: db.state.machine_test_datasets || {},
     });
   });
 
@@ -1961,11 +2150,1031 @@ async function startServer() {
   });
 
   // =========================================================================
+  // UNIVERSAL ECOSYSTEM ADDITIONS: COMPONENT SYNC, IOT INGEST, DIAGNOSIS, USERS
+  // =========================================================================
+  app.get('/api/users', requireAuth, requireRole(['admin', 'engineer']), (_req, res) => {
+    res.json({
+      users: db.state.users.map((u) => ({
+        user_id: u.user_id,
+        email: u.email,
+        name: u.name,
+        role: u.role,
+        extended_role: u.extended_role || u.role,
+        auth_provider: u.auth_provider || 'local',
+        created_at: u.created_at,
+        last_login_at: u.last_login_at,
+      })),
+      presence_users: Array.from(presenceMap.values()),
+    });
+  });
+
+  app.patch('/api/users/:id/role', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const user = db.state.users.find((u) => u.user_id === req.params.id);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    const { role, extended_role } = req.body as { role?: Role; extended_role?: string };
+    const allowed: Role[] = ['admin', 'engineer', 'operator', 'viewer'];
+    if (role && allowed.includes(role)) user.role = role;
+    if (extended_role) user.extended_role = extended_role as typeof user.extended_role;
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'USER_ROLE_UPDATED',
+      resource_type: 'user',
+      resource_id: user.user_id,
+      details: `Updated ${user.email} to role=${user.role} (${user.extended_role || user.role})`,
+    });
+    res.json({
+      user: {
+        user_id: user.user_id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        extended_role: user.extended_role,
+      },
+    });
+  });
+
+  app.patch('/api/digital-twin/components/:component_id', requireAuth, (req: AuthenticatedRequest, res) => {
+    const comp = db.getComponent(req.params.component_id);
+    if (!comp) {
+      res.status(404).json({ error: 'Component not found' });
+      return;
+    }
+    const { health_status, action_note, simulate_only } = req.body as {
+      health_status?: 'healthy' | 'warning' | 'critical' | 'unknown' | 'predicted_risk';
+      action_note?: string;
+      simulate_only?: boolean;
+    };
+    const prev = comp.health_status;
+    if (health_status) comp.health_status = health_status;
+
+    const connectedIds = comp.connected_component_ids || [];
+    const downstreamAffected: string[] = [];
+    if (health_status === 'critical') {
+      for (const cid of connectedIds) {
+        const linked = db.getComponent(cid);
+        if (linked && linked.health_status === 'healthy') {
+          linked.health_status = 'predicted_risk';
+          downstreamAffected.push(linked.component_id);
+        }
+      }
+    }
+
+    const notif = {
+      notification_id: `NOTIF-CMP-${Date.now().toString(36)}`,
+      severity: health_status === 'critical' ? ('critical' as const) : health_status === 'warning' ? ('warning' as const) : ('info' as const),
+      title: `Digital Twin Component Updated: ${comp.component_name}`,
+      message: `${comp.machine_id} · ${comp.component_id}: ${prev} → ${comp.health_status}${simulate_only ? ' (SIMULATED — physical machine unchanged)' : ''}. ${action_note || ''}`.trim(),
+      machine_id: comp.machine_id,
+      read: false,
+      created_at: new Date().toISOString(),
+    };
+    db.state.notifications.unshift(notif);
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'COMPONENT_STATE_UPDATED',
+      resource_type: 'component',
+      resource_id: comp.component_id,
+      details: `${prev} -> ${comp.health_status}; downstream flagged: ${downstreamAffected.join(', ') || 'none'}`,
+    });
+
+    broadcastWs('component:updated', { component: comp, downstream_affected: downstreamAffected });
+    broadcastWs('notification:alert', { notification: notif });
+    res.json({ component: comp, downstream_affected: downstreamAffected, notification: notif });
+  });
+
+  app.get('/api/sensors/gateways', (_req, res) => {
+    res.json({ gateways: db.state.sensor_gateways || [] });
+  });
+
+  app.post('/api/sensors/ingest', requireAuth, (req: AuthenticatedRequest, res) => {
+    const {
+      machine_id,
+      sensor_id,
+      sensor_type,
+      value,
+      protocol = 'HTTP_API',
+      is_live_hardware = false,
+    } = req.body as {
+      machine_id?: string;
+      sensor_id?: string;
+      sensor_type?: string;
+      value?: number;
+      protocol?: SensorProtocol;
+      is_live_hardware?: boolean;
+    };
+    if (!machine_id || typeof value !== 'number' || !Number.isFinite(value)) {
+      res.status(400).json({ error: 'machine_id and numeric value are required.' });
+      return;
+    }
+    const machine = db.getMachine(machine_id);
+    if (!machine) {
+      res.status(404).json({ error: `Machine ${machine_id} not found.` });
+      return;
+    }
+    const now = new Date().toISOString();
+    const sensor =
+      (sensor_id ? machine.sensors.find((s) => s.sensor_id === sensor_id) : undefined) ||
+      (sensor_type ? machine.sensors.find((s) => s.type === sensor_type) : undefined);
+    if (sensor) {
+      sensor.last_value = value;
+      sensor.last_updated = now;
+      sensor.protocol = protocol;
+      sensor.source_mode = is_live_hardware ? 'connected_live' : 'simulated';
+      sensor.sensor_health = 'healthy';
+    }
+    const resolvedType = sensor?.type || sensor_type;
+    if (resolvedType === 'temperature') machine.temperature = value;
+    else if (resolvedType === 'vibration') machine.vibration = value;
+    else if (resolvedType === 'rpm' || resolvedType === 'speed') machine.rpm = Math.round(value);
+    else if (resolvedType === 'current') machine.current = value;
+    else if (resolvedType === 'pressure') machine.pressure = value;
+    else if (resolvedType === 'oil_level') machine.oil_level_pct = value;
+    else if (resolvedType === 'oil_pressure') machine.oil_pressure_bar = value;
+    else if (resolvedType === 'voltage') machine.voltage_v = value;
+    else if (resolvedType === 'humidity') machine.humidity_pct = value;
+
+    machine.simulation_flag = !is_live_hardware;
+    machine.data_origin = is_live_hardware ? 'live_telemetry' : 'simulated';
+    machine.provenance = is_live_hardware ? 'CONNECTED_LIVE' : 'SIMULATED';
+    machine.last_updated = now;
+
+    // Update gateway heartbeat
+    const gw = (db.state.sensor_gateways || []).find((g) => g.protocol === protocol);
+    if (gw) {
+      gw.last_heartbeat = now;
+      if (is_live_hardware) gw.status = 'connected_live';
+      if (!gw.mapped_machine_ids.includes(machine_id)) gw.mapped_machine_ids.push(machine_id);
+    }
+
+    // Push into sensor_readings time series
+    db.state.sensor_readings.push({
+      reading_id: `RD-ING-${Date.now().toString(36)}`,
+      machine_id: machine.machine_id,
+      factory_id: machine.factory_id,
+      timestamp: now,
+      temperature: machine.temperature,
+      vibration: machine.vibration,
+      rpm: machine.rpm,
+      current: machine.current,
+      pressure: machine.pressure,
+      energy_kw: machine.energy_kw,
+      health_score: machine.health_score,
+      anomaly_score: resolvedType === 'oil_level' && value <= 40 ? 0.82 : machine.vibration > 4.5 ? 0.78 : 0.12,
+      simulation_flag: !is_live_hardware,
+      data_origin: machine.data_origin,
+      provenance: machine.provenance,
+    });
+
+    const autoDx = runMachineSpecificDiagnosis(machine_id, 'auto_evaluate', {
+      simulation_flag: !is_live_hardware,
+    });
+    const alertDx = autoDx.diagnoses.find((d) => d.severity !== 'info');
+    if (alertDx) {
+      const notif = {
+        notification_id: `NOTIF-ING-${Date.now().toString(36)}`,
+        severity: alertDx.severity === 'critical' ? ('critical' as const) : ('warning' as const),
+        title: `${alertDx.fault_name} (${machine.machine_id})`,
+        message: `${alertDx.recommended_action} [${is_live_hardware ? 'CONNECTED_LIVE' : 'SIMULATED'}]`,
+        machine_id: machine.machine_id,
+        read: false,
+        created_at: now,
+      };
+      db.state.notifications.unshift(notif);
+      broadcastWs('notification:alert', { notification: notif });
+      broadcastWs('fault:detected', { diagnosis: alertDx, affected_component_ids: autoDx.affected_component_ids });
+    }
+
+    db.persist();
+    broadcastWs('machine:updated', { machine });
+    res.json({ machine, sensor: sensor || null, diagnoses: autoDx.diagnoses });
+  });
+
+  app.post('/api/diagnosis/analyze', requireAuth, (req: AuthenticatedRequest, res) => {
+    const {
+      machine_id,
+      scenario = 'auto_evaluate',
+      overrides,
+      apply_to_twin = true,
+    } = req.body as {
+      machine_id?: string;
+      scenario?: DiagnosticFaultScenario;
+      overrides?: {
+        oil_level_pct?: number;
+        oil_pressure_bar?: number;
+        temperature?: number;
+        vibration?: number;
+        current?: number;
+        voltage_v?: number;
+        rpm?: number;
+        simulation_flag?: boolean;
+      };
+      apply_to_twin?: boolean;
+    };
+    if (!machine_id) {
+      res.status(400).json({ error: 'machine_id is required.' });
+      return;
+    }
+    try {
+      const result = runMachineSpecificDiagnosis(machine_id, scenario, {
+        ...overrides,
+        simulation_flag: overrides?.simulation_flag ?? true,
+      });
+
+      const primaryFault = result.diagnoses.find((d) => d.severity !== 'info');
+      if (apply_to_twin && primaryFault) {
+        const targetStatus = primaryFault.severity === 'critical' ? 'critical' : 'warning';
+        for (const cid of result.affected_component_ids) {
+          const c = db.getComponent(cid);
+          if (c) c.health_status = targetStatus;
+        }
+        if (scenario === 'low_oil_level' && typeof overrides?.oil_level_pct === 'number') {
+          result.machine.oil_level_pct = overrides.oil_level_pct;
+          const os = result.machine.sensors.find((s) => s.type === 'oil_level');
+          if (os) os.last_value = overrides.oil_level_pct;
+        }
+        result.machine.operational_state = primaryFault.severity === 'critical' ? 'critical' : 'warning';
+        result.machine.risk_level = primaryFault.severity === 'critical' ? 'critical' : 'high';
+        result.machine.health_score = primaryFault.severity === 'critical' ? Math.min(result.machine.health_score, 48.5) : Math.min(result.machine.health_score, 68.4);
+
+        const notif = {
+          notification_id: `NOTIF-DX-${Date.now().toString(36)}`,
+          severity: primaryFault.severity === 'critical' ? ('critical' as const) : ('warning' as const),
+          title: `MACHINE: ${result.machine.name} — ${primaryFault.fault_name}`,
+          message: `SOURCE: ${primaryFault.simulation_flag ? 'SIMULATED' : 'CONNECTED_LIVE'} · ACTION: ${primaryFault.recommended_action}`,
+          machine_id: result.machine.machine_id,
+          read: false,
+          created_at: new Date().toISOString(),
+        };
+        db.state.notifications.unshift(notif);
+        db.state.spatial_fault_visualizations.unshift({
+          visualization_id: `VIZ-DX-${Date.now().toString(36)}`,
+          incident_id: primaryFault.diagnosis_id,
+          machine_id: result.machine.machine_id,
+          component_id: primaryFault.component_id,
+          mesh_identifier: db.getComponent(primaryFault.component_id)?.mesh_identifier || 'unresolved',
+          fault_type: primaryFault.fault_name,
+          overlay_type: 'xray_highlight',
+          severity: primaryFault.severity === 'critical' ? 'critical' : 'warning',
+          evidence_references: primaryFault.evidence,
+          confidence: primaryFault.confidence_level,
+          uncertainty: Number((1 - primaryFault.confidence_level).toFixed(2)),
+          observed_or_predicted: primaryFault.status === 'confirmed' ? 'observed' : 'predicted',
+          simulation_flag: primaryFault.simulation_flag,
+          visualization_status: 'active',
+          created_at: new Date().toISOString(),
+        });
+
+        broadcastWs('machine:updated', { machine: result.machine });
+        broadcastWs('notification:alert', { notification: notif });
+        broadcastWs('fault:detected', { diagnosis: primaryFault, affected_component_ids: result.affected_component_ids });
+      }
+      db.persist();
+      res.json(result);
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Diagnosis error' });
+    }
+  });
+
+  app.post('/api/machines/:id/photo', requireAuth, upload.single('file'), (req: AuthenticatedRequest, res) => {
+    const machine = db.getMachine(req.params.id);
+    if (!machine) {
+      res.status(404).json({ error: 'Machine not found' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Image file required' });
+      return;
+    }
+    const stored = saveUploadedArtifact(req.file, 'vision', req.user!.user_id, machine.machine_id);
+    machine.reference_photo_url = `/api/uploads/${encodeURIComponent(stored.stored_name)}`;
+    machine.reference_photo_note = `Uploaded reference photo: ${req.file.originalname}`;
+    db.persist();
+    res.json({ machine, file: stored });
+  });
+
+  app.get('/api/uploads/:stored_name', (req, res) => {
+    try {
+      const fullPath = safeUploadPath(req.params.stored_name);
+      if (!fs.existsSync(fullPath)) {
+        res.status(404).json({ error: 'File not found' });
+        return;
+      }
+      res.sendFile(fullPath);
+    } catch {
+      res.status(400).json({ error: 'Invalid file name' });
+    }
+  });
+
+  // =========================================================================
+  // GLOBAL PLUGIN REGISTRY & AUTHORIZED MACHINE REGISTRATION
+  // =========================================================================
+  app.get('/api/plugins', (_req, res) => {
+    res.json({ plugins: db.state.registry_plugins || [] });
+  });
+
+  app.post('/api/plugins', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const body = req.body as {
+      plugin_type?: 'machine_class' | 'manufacturer' | 'sensor_type' | 'component_db' | 'cad_asset' | 'fault_model';
+      name?: string;
+      vendor?: string;
+      version?: string;
+      description?: string;
+      schema_summary?: string;
+    };
+    if (!body.name?.trim() || !body.plugin_type) {
+      res.status(400).json({ error: 'plugin_type and name are required.' });
+      return;
+    }
+    const plugin = {
+      plugin_id: `PLG-${Date.now().toString(36).toUpperCase()}`,
+      plugin_type: body.plugin_type,
+      name: body.name.trim(),
+      vendor: (body.vendor || 'Community / Authorized Integrator').trim(),
+      version: (body.version || '1.0.0').trim(),
+      description: (body.description || '').trim(),
+      schema_summary: (body.schema_summary || 'JSON schema registered dynamically').trim(),
+      status: 'active' as const,
+      created_by: req.user!.email,
+      created_at: new Date().toISOString(),
+    };
+    if (!db.state.registry_plugins) db.state.registry_plugins = [];
+    db.state.registry_plugins.unshift(plugin);
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'REGISTER_PLUGIN',
+      resource_type: 'plugin',
+      resource_id: plugin.plugin_id,
+      details: `Registered ${plugin.plugin_type} plugin: ${plugin.name} v${plugin.version}`,
+    });
+    db.persist();
+    res.status(201).json({ plugin });
+  });
+
+  app.post('/api/machines/register-global', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const body = req.body as {
+      name?: string;
+      manufacturer?: string;
+      model?: string;
+      serial_number?: string;
+      machine_type?: UniversalMachineType;
+      industry?: string;
+      factory_id?: string;
+      operating_environment?: string;
+      technical_doc_url?: string;
+      connection_state?: 'physically_connected' | 'registered_offline' | 'virtual_only' | 'simulated' | 'historical_dataset';
+      components?: Array<{ name: string; type: string; layer_number?: number }>;
+    };
+    if (!body.name?.trim() || !body.manufacturer?.trim() || !body.model?.trim()) {
+      res.status(400).json({ error: 'name, manufacturer, and model are required.' });
+      return;
+    }
+    const nextIdx = db.state.machines.length + 1;
+    const machineId = `M${String(nextIdx).padStart(3, '0')}`;
+    const connState = body.connection_state || 'virtual_only';
+    const isLive = connState === 'physically_connected';
+    const now = new Date().toISOString();
+    const machineType: UniversalMachineType = body.machine_type || 'electric_motor';
+    const newMachine = {
+      machine_id: machineId,
+      factory_id: body.factory_id || db.state.factories[0]?.factory_id || 'FAC-01',
+      name: body.name.trim(),
+      machine_type: machineType,
+      industry: body.industry || 'Global Registered Sector',
+      manufacturer: body.manufacturer.trim(),
+      model: body.model.trim(),
+      serial_number: body.serial_number?.trim() || undefined,
+      operating_environment: body.operating_environment?.trim() || 'Indoor industrial environment',
+      technical_doc_url: body.technical_doc_url?.trim() || undefined,
+      connection_state: connState,
+      installation_date: now.slice(0, 10),
+      operating_hours: 0,
+      health_score: 96,
+      operational_state: (connState === 'registered_offline' ? 'offline' : 'running') as 'running' | 'offline',
+      risk_level: 'low' as const,
+      temperature: 44,
+      vibration: 1.5,
+      rpm: 1480,
+      current: 12,
+      pressure: 2.0,
+      energy_kw: 4.5,
+      simulation_scenario: 'normal',
+      simulation_flag: !isLive,
+      data_origin: (isLive ? 'live_telemetry' : 'simulated') as 'live_telemetry' | 'simulated',
+      provenance: (isLive ? 'CONNECTED_LIVE' : connState === 'historical_dataset' ? 'REAL_DATASET' : 'SIMULATED') as 'CONNECTED_LIVE' | 'REAL_DATASET' | 'SIMULATED',
+      associated_datasets: [],
+      known_failure_modes: ['bearing_damage', 'high_temperature', 'low_oil_level', 'electrical_short_circuit'],
+      model_3d_id: `MDL-${machineId}`,
+      last_updated: now,
+      sensors: [
+        { sensor_id: `SNS-${machineId}-TEMP`, machine_id: machineId, name: 'Core Temperature', type: 'temperature' as const, unit: '°C', min_normal: 20, max_normal: 75, warning_threshold: 78, critical_threshold: 92, sampling_hz: 2, protocol: (isLive ? 'HTTP_API' : 'SIMULATED') as SensorProtocol, source_mode: (isLive ? 'connected_live' : 'simulated') as 'connected_live' | 'simulated', last_value: 44, last_updated: now, sensor_health: 'healthy' as const },
+        { sensor_id: `SNS-${machineId}-VIB`, machine_id: machineId, name: 'Triaxial Vibration', type: 'vibration' as const, unit: 'mm/s', min_normal: 0.2, max_normal: 4.0, warning_threshold: 4.5, critical_threshold: 7.1, sampling_hz: 100, protocol: (isLive ? 'HTTP_API' : 'SIMULATED') as SensorProtocol, source_mode: (isLive ? 'connected_live' : 'simulated') as 'connected_live' | 'simulated', last_value: 1.5, last_updated: now, sensor_health: 'healthy' as const },
+      ],
+    };
+    db.state.machines.push(newMachine);
+    db.state.machine_3d_models.push({
+      model_id: `MDL-${machineId}`,
+      machine_id: machineId,
+      model_name: `${newMachine.manufacturer} ${newMachine.model}`,
+      model_format: 'procedural_threejs_mesh',
+      asset_url: `/models/${machineId.toLowerCase()}.procedural`,
+      component_registry: [],
+      model_version: '1.0',
+      asset_source: 'Global Authorized Registry (Schematic Fallback)',
+      licence: 'Internal Authorized Use',
+      model_status: 'active',
+      created_at: now,
+    });
+
+    const defaultParts = body.components?.length
+      ? body.components
+      : [
+          { name: 'Outer Housing', type: 'enclosure', layer_number: 2 },
+          { name: 'Drive Motor Assembly', type: 'motor', layer_number: 5 },
+          { name: 'Main Shaft & Bearings', type: 'bearing', layer_number: 8 },
+          { name: 'Control & Sensor Module', type: 'control_panel', layer_number: 4 },
+        ];
+    defaultParts.forEach((p, idx) => {
+      const compId = `CMP-${machineId}-${idx + 1}`;
+      db.state.machine_components.push({
+        component_id: compId,
+        machine_id: machineId,
+        model_id: `MDL-${machineId}`,
+        component_name: p.name,
+        component_type: p.type,
+        parent_component_id: idx === 0 ? null : `CMP-${machineId}-1`,
+        mesh_identifier: `global_part_${idx + 1}`,
+        layer_number: p.layer_number || 3,
+        spatial_coordinates: { x: (idx - 1.5) * 0.6, y: 0.9, z: 0 },
+        explode_vector: { x: (idx - 1.5) * 0.45, y: 0.25, z: 0 },
+        health_status: 'healthy',
+        associated_sensor_ids: idx === 1 ? [`SNS-${machineId}-TEMP`] : idx === 2 ? [`SNS-${machineId}-VIB`] : [],
+        connected_component_ids: idx > 0 ? [`CMP-${machineId}-${idx}`] : [],
+        metadata: {
+          material_spec: 'Authorized registration schematic (verify OEM datasheet)',
+          service_interval_hours: 2000,
+          criticality: idx === 1 || idx === 2 ? 'high' : 'medium',
+          geometry_provenance: 'procedural_schematic',
+        },
+      });
+    });
+
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'GLOBAL_MACHINE_REGISTERED',
+      resource_type: 'machine',
+      resource_id: machineId,
+      details: `Registered ${newMachine.manufacturer} ${newMachine.model} (${connState})`,
+    });
+    db.persist();
+    broadcastWs('machine:updated', { machine: newMachine });
+    res.status(201).json({ machine: newMachine });
+  });
+
+  // =========================================================================
+  // VIRTUAL COMPONENT REMOVE / REPLACE / RESTORE (Synced across 3D, AR, VR)
+  // =========================================================================
+  app.post('/api/digital-twin/components/:component_id/virtual-action', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    const comp = db.state.machine_components.find((c) => c.component_id === req.params.component_id);
+    if (!comp) {
+      res.status(404).json({ error: 'Component not found' });
+      return;
+    }
+    const { action } = req.body as { action?: 'remove' | 'replace' | 'restore' };
+    const machine = db.getMachine(comp.machine_id);
+    if (!machine) {
+      res.status(404).json({ error: 'Machine not found' });
+      return;
+    }
+    if (!machine.virtual_removed_components) machine.virtual_removed_components = [];
+
+    if (action === 'remove') {
+      if (!machine.virtual_removed_components.includes(comp.component_id)) {
+        machine.virtual_removed_components.push(comp.component_id);
+      }
+      comp.health_status = 'unknown';
+    } else if (action === 'replace') {
+      machine.virtual_removed_components = machine.virtual_removed_components.filter((id) => id !== comp.component_id);
+      comp.health_status = 'healthy';
+      db.state.spatial_fault_visualizations = db.state.spatial_fault_visualizations.filter(
+        (v) => v.component_id !== comp.component_id
+      );
+    } else {
+      machine.virtual_removed_components = machine.virtual_removed_components.filter((id) => id !== comp.component_id);
+      if (comp.health_status === 'unknown') comp.health_status = 'healthy';
+    }
+
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: `VIRTUAL_COMPONENT_${String(action || 'restore').toUpperCase()}`,
+      resource_type: 'component',
+      resource_id: comp.component_id,
+      details: `Virtual twin action "${action}" on ${comp.component_name} (${machine.machine_id})`,
+    });
+    db.persist();
+    broadcastWs('component:updated', { component: comp, machine_id: machine.machine_id });
+    broadcastWs('machine:updated', { machine });
+    res.json({ component: comp, machine });
+  });
+
+  // =========================================================================
+  // MANUAL FAULT CREATION STUDIO & INDEPENDENT AI DETECTOR
+  // =========================================================================
+  app.post('/api/fault-studio/inject', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    const body = req.body as {
+      machine_id?: string;
+      mode?: 'single' | 'multi';
+      faults?: Array<{ fault_type: string; component_id: string; severity: 'low' | 'moderate' | 'high' | 'critical' }>;
+      duration_minutes?: number;
+      operating_conditions?: { load_pct?: number; ambient_temp_c?: number; rpm_pct?: number; duty_cycle?: string };
+    };
+    const machine = body.machine_id ? db.getMachine(body.machine_id) : undefined;
+    if (!machine) {
+      res.status(404).json({ error: 'Machine not found.' });
+      return;
+    }
+    if (!body.faults || body.faults.length === 0) {
+      res.status(400).json({ error: 'Select at least one fault to inject in virtual simulation.' });
+      return;
+    }
+    const components = db.getComponentsByMachine(machine.machine_id);
+    const operating = {
+      load_pct: Number(body.operating_conditions?.load_pct ?? 85),
+      ambient_temp_c: Number(body.operating_conditions?.ambient_temp_c ?? 26),
+      rpm_pct: Number(body.operating_conditions?.rpm_pct ?? 100),
+      duty_cycle: String(body.operating_conditions?.duty_cycle || 'continuous'),
+    };
+    const duration = Math.max(5, Math.min(240, Number(body.duration_minutes ?? 30)));
+    const safeFaults = body.faults.map((f) => ({
+      fault_type: f.fault_type as Exclude<import('./server/types.ts').FaultInjectionType, 'multiple_simultaneous'>,
+      component_id: f.component_id || components[0]?.component_id || 'UNKNOWN',
+      severity: f.severity || 'high',
+    }));
+
+    // 1. Forward physics/rule-based virtual simulation
+    const { simulated_telemetry, simulated_series } = simulateFaultInjection({
+      machine,
+      faults: safeFaults,
+      duration_minutes: duration,
+      operating_conditions: operating,
+    });
+
+    // 2. STRICTLY BLINDED Independent AI Detection (never passed safeFaults!)
+    const readings = db.state.sensor_readings.filter((r) => r.machine_id === machine.machine_id);
+    const independentDetection = runIndependentFaultDetector({
+      machine,
+      components,
+      telemetry: simulated_telemetry,
+      readings,
+      maintenanceHistory: db.state.maintenance_history,
+      operating_conditions: operating,
+    });
+
+    // 3. Synchronize Virtual Twin, AR, VR, and Dashboard Notifications
+    const now = new Date().toISOString();
+    machine.temperature = simulated_telemetry.temperature;
+    machine.vibration = simulated_telemetry.vibration;
+    machine.rpm = simulated_telemetry.rpm;
+    machine.current = simulated_telemetry.current;
+    machine.pressure = simulated_telemetry.pressure;
+    machine.oil_level_pct = simulated_telemetry.oil_level_pct;
+    machine.oil_pressure_bar = simulated_telemetry.oil_pressure_bar;
+    machine.voltage_v = simulated_telemetry.voltage_v;
+    machine.simulation_flag = true;
+    machine.data_origin = 'simulated';
+    machine.provenance = 'SIMULATED';
+    machine.simulation_scenario = safeFaults.map((f) => f.fault_type).join('+');
+    machine.active_injected_faults = safeFaults.map((f) => ({ ...f, injected_at: now }));
+    const worstSev = independentDetection.detected_faults.some((d) => d.severity === 'critical')
+      ? 'critical'
+      : independentDetection.detected_faults.some((d) => d.severity === 'high' || d.severity === 'warning')
+        ? 'warning'
+        : 'running';
+    machine.operational_state = worstSev;
+    machine.risk_level = worstSev === 'critical' ? 'critical' : worstSev === 'warning' ? 'high' : 'low';
+    machine.health_score = Math.max(12, Math.round(100 - independentDetection.composite_anomaly_score * 72));
+    machine.last_updated = now;
+
+    // Highlight affected components in 3D, AR & VR
+    const touchedComps = new Set<string>();
+    for (const f of safeFaults) {
+      const comp = components.find((c) => c.component_id === f.component_id);
+      if (!comp) continue;
+      touchedComps.add(comp.component_id);
+      comp.health_status = f.severity === 'critical' || f.severity === 'high' ? 'critical' : 'warning';
+      db.state.spatial_fault_visualizations.unshift({
+        visualization_id: `VIS-SIM-${Date.now().toString(36)}-${comp.component_id.slice(-4)}`,
+        incident_id: 'VIRTUAL-SIM',
+        machine_id: machine.machine_id,
+        component_id: comp.component_id,
+        mesh_identifier: comp.mesh_identifier,
+        fault_type: f.fault_type,
+        overlay_type: 'fault_heatmap',
+        severity: f.severity === 'critical' || f.severity === 'high' ? 'critical' : 'warning',
+        evidence_references: [`SIM:${f.fault_type}`],
+        confidence: independentDetection.detected_faults[0]?.confidence ?? 0.8,
+        uncertainty: 0.14,
+        observed_or_predicted: 'observed',
+        simulation_flag: true,
+        visualization_status: 'active',
+        created_at: now,
+      });
+      broadcastWs('component:updated', { component: comp, machine_id: machine.machine_id });
+    }
+    // Also mark independently detected secondary components
+    for (const det of independentDetection.detected_faults) {
+      if (touchedComps.has(det.affected_component_id)) continue;
+      const comp = components.find((c) => c.component_id === det.affected_component_id);
+      if (comp) {
+        comp.health_status = 'predicted_risk';
+        broadcastWs('component:updated', { component: comp, machine_id: machine.machine_id });
+      }
+    }
+
+    const resultRecord = {
+      injection_id: `INJ-${Date.now().toString(36).toUpperCase()}`,
+      machine_id: machine.machine_id,
+      mode: (body.mode || (safeFaults.length > 1 ? 'multi' : 'single')) as 'single' | 'multi',
+      faults: safeFaults,
+      duration_minutes: duration,
+      operating_conditions: operating,
+      simulated_telemetry,
+      simulated_series,
+      independent_detection: independentDetection,
+      safety_boundary: 'virtual_simulation_only' as const,
+      simulation_flag: true as const,
+      provenance: 'SIMULATED' as const,
+      created_by: req.user!.email,
+      created_at: now,
+    };
+
+    if (!db.state.fault_injections) db.state.fault_injections = [];
+    db.state.fault_injections.unshift(resultRecord);
+    db.state.fault_injections = db.state.fault_injections.slice(0, 60);
+
+    const notif = {
+      notification_id: `NOTIF-${Date.now().toString(36).toUpperCase()}`,
+      severity: (worstSev === 'critical' ? 'critical' : 'warning') as 'critical' | 'warning',
+      title: `[SIMULATED FAULT SYNC] ${machine.machine_id} — ${independentDetection.detected_faults.length} Issue(s) Detected`,
+      message: `Independent AI detected: ${independentDetection.detected_faults.map((d) => d.fault_signature).join(', ') || 'None'} (${independentDetection.detection_latency_ms} ms). Synced to 3D, AR & VR.`,
+      machine_id: machine.machine_id,
+      read: false,
+      created_at: now,
+    };
+    db.state.notifications.unshift(notif);
+    db.persist();
+
+    broadcastWs('machine:updated', { machine });
+    broadcastWs('fault:detected', { machine_id: machine.machine_id, injection: resultRecord });
+    broadcastWs('notification:alert', { notification: notif });
+    res.json({ injection: resultRecord, machine });
+  });
+
+  app.post('/api/fault-studio/reset', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    const { machine_id } = req.body as { machine_id?: string };
+    const machine = machine_id ? db.getMachine(machine_id) : undefined;
+    if (!machine) {
+      res.status(404).json({ error: 'Machine not found.' });
+      return;
+    }
+    const base = getHealthyBaseline(machine);
+    machine.temperature = base.temperature;
+    machine.vibration = base.vibration;
+    machine.rpm = base.rpm;
+    machine.current = base.current;
+    machine.pressure = base.pressure;
+    machine.oil_level_pct = base.oil_level_pct;
+    machine.oil_pressure_bar = base.oil_pressure_bar;
+    machine.voltage_v = base.voltage_v;
+    machine.operational_state = 'running';
+    machine.risk_level = 'low';
+    machine.health_score = 96;
+    machine.simulation_scenario = 'normal';
+    machine.active_injected_faults = [];
+    machine.virtual_removed_components = [];
+    machine.last_updated = new Date().toISOString();
+
+    for (const c of db.getComponentsByMachine(machine.machine_id)) {
+      c.health_status = 'healthy';
+      broadcastWs('component:updated', { component: c, machine_id: machine.machine_id });
+    }
+    db.state.spatial_fault_visualizations = db.state.spatial_fault_visualizations.filter(
+      (v) => !(v.machine_id === machine.machine_id && v.incident_id === 'VIRTUAL-SIM')
+    );
+    db.persist();
+    broadcastWs('machine:updated', { machine });
+    res.json({ machine });
+  });
+
+  // =========================================================================
+  // AUTOMATED MACHINE TEST RUNNER (Separate persisted dataset per model)
+  // =========================================================================
+  app.get('/api/test-runner/datasets', (_req, res) => {
+    res.json({ datasets: db.state.machine_test_datasets || {} });
+  });
+
+  app.post('/api/test-runner/execute', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    const body = req.body as {
+      machine_id?: string;
+      fault_types?: Array<Exclude<import('./server/types.ts').FaultInjectionType, 'multiple_simultaneous'>>;
+    };
+    const machine = body.machine_id ? db.getMachine(body.machine_id) : undefined;
+    if (!machine) {
+      res.status(404).json({ error: 'Machine not found.' });
+      return;
+    }
+    const report = runAutomatedMachineTestSuite({
+      machine,
+      components: db.getComponentsByMachine(machine.machine_id),
+      readings: db.state.sensor_readings.filter((r) => r.machine_id === machine.machine_id),
+      maintenanceHistory: db.state.maintenance_history,
+      selectedFaultTypes: body.fault_types,
+      createdBy: req.user!.email,
+    });
+    if (!db.state.machine_test_datasets) db.state.machine_test_datasets = {};
+    const list = db.state.machine_test_datasets[report.model_key] || [];
+    list.unshift(report);
+    db.state.machine_test_datasets[report.model_key] = list.slice(0, 15);
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'TEST_RUNNER_EXECUTED',
+      resource_type: 'machine',
+      resource_id: machine.machine_id,
+      details: `Automated test suite ${report.report_id}: F1=${report.f1_score}, LocAcc=${report.location_accuracy_pct}%`,
+    });
+    db.persist();
+    res.json({ report });
+  });
+
+  // =========================================================================
+  // PHASE 2 ADDITIVE MODULES (1–15) — Non-Destructive Integration
+  // =========================================================================
+  const mfaEnrolledEmails = new Set<string>();
+  let savedFactoryLayouts: Array<{
+    layout_id: string;
+    name: string;
+    line_nodes: Array<{ machine_id: string; x: number; y: number; stage_order: number }>;
+    created_by: string;
+    updated_at: string;
+  }> = [
+    {
+      layout_id: 'LAY-DEFAULT-01',
+      name: 'Apparel & Rotating Assembly Reference Line',
+      line_nodes: [
+        { machine_id: 'M001', x: 10, y: 30, stage_order: 1 },
+        { machine_id: 'M002', x: 35, y: 30, stage_order: 2 },
+        { machine_id: 'M019', x: 60, y: 30, stage_order: 3 },
+        { machine_id: 'M020', x: 82, y: 30, stage_order: 4 },
+      ],
+      created_by: 'system@industrialguard.io',
+      updated_at: new Date().toISOString(),
+    },
+  ];
+
+  // Module 1: Autonomous Machine Intelligence
+  app.get('/api/phase2/autonomous-intelligence', (_req, res) => {
+    const insights = computeAutonomousIntelligence(
+      db.state.machines,
+      db.state.machine_components,
+      db.state.sensor_readings,
+      db.state.maintenance_history
+    );
+    res.json({ generated_at: new Date().toISOString(), insights });
+  });
+
+  // Module 3: AI Fault Creation Generator (up to 50 scenarios)
+  app.post('/api/phase2/fault-generator', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    const { machine_id, count = 50 } = req.body as { machine_id?: string; count?: number };
+    const machine = machine_id ? db.getMachine(machine_id) : db.state.machines[0];
+    if (!machine) {
+      res.status(404).json({ error: 'Machine not found.' });
+      return;
+    }
+    const result = generateFaultScenariosForMachine(
+      machine,
+      db.getComponentsByMachine(machine.machine_id),
+      count
+    );
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'PHASE2_FAULT_SCENARIOS_GENERATED',
+      resource_type: 'machine',
+      resource_id: machine.machine_id,
+      details: `Generated ${result.generated_count} structured virtual fault scenarios.`,
+    });
+    res.json(result);
+  });
+
+  // Module 4: AI Failure Prediction Timeline
+  app.get('/api/phase2/prediction-timeline/:machine_id', (req, res) => {
+    const machine = db.getMachine(req.params.machine_id);
+    if (!machine) {
+      res.status(404).json({ error: 'Machine not found.' });
+      return;
+    }
+    res.json(
+      buildPredictionTimeline(
+        machine,
+        db.getComponentsByMachine(machine.machine_id),
+        db.state.sensor_readings
+      )
+    );
+  });
+
+  // Module 7: Digital Twin Physics Simulator
+  app.post('/api/phase2/physics-simulate', (req, res) => {
+    const body = req.body as {
+      machine_id?: string;
+      load_pct?: number;
+      rpm_pct?: number;
+      ambient_temp_c?: number;
+      friction_coeff?: number;
+      oil_viscosity_idx?: number;
+    };
+    const machine = body.machine_id ? db.getMachine(body.machine_id) : db.state.machines[0];
+    if (!machine) {
+      res.status(404).json({ error: 'Machine not found.' });
+      return;
+    }
+    res.json(
+      runPhysicsSimulation(machine, {
+        load_pct: Number(body.load_pct ?? 85),
+        rpm_pct: Number(body.rpm_pct ?? 100),
+        ambient_temp_c: Number(body.ambient_temp_c ?? 26),
+        friction_coeff: Number(body.friction_coeff ?? 0.06),
+        oil_viscosity_idx: Number(body.oil_viscosity_idx ?? 1.0),
+      })
+    );
+  });
+
+  // Module 9: Virtual Factory Layouts
+  app.get('/api/phase2/factory-layouts', (_req, res) => {
+    res.json({ layouts: savedFactoryLayouts });
+  });
+
+  app.post('/api/phase2/factory-layouts', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    const body = req.body as {
+      name?: string;
+      line_nodes?: Array<{ machine_id: string; x: number; y: number; stage_order: number }>;
+    };
+    if (!body.name?.trim() || !Array.isArray(body.line_nodes)) {
+      res.status(400).json({ error: 'name and line_nodes array required.' });
+      return;
+    }
+    const layout = {
+      layout_id: `LAY-${Date.now().toString(36).toUpperCase()}`,
+      name: body.name.trim(),
+      line_nodes: body.line_nodes,
+      created_by: req.user!.email,
+      updated_at: new Date().toISOString(),
+    };
+    savedFactoryLayouts = [layout, ...savedFactoryLayouts.slice(0, 12)];
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'FACTORY_LAYOUT_SAVED',
+      resource_type: 'factory_layout',
+      resource_id: layout.layout_id,
+      details: `Saved virtual factory layout "${layout.name}" with ${layout.line_nodes.length} nodes.`,
+    });
+    res.status(201).json({ layout, layouts: savedFactoryLayouts });
+  });
+
+  // Module 10: Root-Cause Dependency Graph (Confirmed vs Inferred)
+  app.get('/api/phase2/root-cause-graph/:machine_id', (req, res) => {
+    const machine = db.getMachine(req.params.machine_id);
+    if (!machine) {
+      res.status(404).json({ error: 'Machine not found.' });
+      return;
+    }
+    res.json(
+      buildRootCauseDependencyGraph(
+        machine,
+        db.getComponentsByMachine(machine.machine_id),
+        db.state.fault_injections || []
+      )
+    );
+  });
+
+  // Module 11: Machine Digital Passport
+  app.get('/api/phase2/passport/:machine_id', (req, res) => {
+    const machine = db.getMachine(req.params.machine_id);
+    if (!machine) {
+      res.status(404).json({ error: 'Machine not found.' });
+      return;
+    }
+    res.json(
+      buildMachineDigitalPassport({
+        machine,
+        components: db.getComponentsByMachine(machine.machine_id),
+        maintenanceHistory: db.state.maintenance_history,
+        workOrders: db.state.maintenance_work_orders,
+        incidents: db.state.incidents,
+        faultInjections: db.state.fault_injections || [],
+      })
+    );
+  });
+
+  // Module 12: Industrial Cybersecurity & Protection
+  app.get('/api/phase2/security-status', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json(
+      buildSecurityPosture({
+        auditLogs: db.state.audit_logs,
+        gateways: db.state.sensor_gateways || [],
+        userCount: db.state.users.length,
+        mfaEnabledEmails: Array.from(mfaEnrolledEmails),
+        googleOAuthConfigured: isValidGoogleClientId(process.env.GOOGLE_CLIENT_ID),
+      })
+    );
+  });
+
+  app.post('/api/phase2/security/mfa-toggle', requireAuth, (req: AuthenticatedRequest, res) => {
+    const email = req.user!.email;
+    if (mfaEnrolledEmails.has(email)) mfaEnrolledEmails.delete(email);
+    else mfaEnrolledEmails.add(email);
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: email,
+      action: mfaEnrolledEmails.has(email) ? 'MFA_ENROLLED' : 'MFA_DISABLED',
+      resource_type: 'security',
+      resource_id: req.user!.user_id,
+      details: `User toggled MFA status (demo enrollment flag).`,
+    });
+    res.json({ email, mfa_enabled: mfaEnrolledEmails.has(email), enrolled_count: mfaEnrolledEmails.size });
+  });
+
+  app.get('/api/phase2/security/backup', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'SECURITY_BACKUP_EXPORTED',
+      resource_type: 'system',
+      resource_id: 'backup',
+      details: 'Redacted backup snapshot exported (credentials excluded).',
+    });
+    res.json({
+      exported_at: new Date().toISOString(),
+      exported_by: req.user!.email,
+      redacted_credentials: true,
+      factories: db.state.factories,
+      machines: db.state.machines,
+      machine_components: db.state.machine_components,
+      maintenance_work_orders: db.state.maintenance_work_orders,
+      maintenance_history: db.state.maintenance_history,
+      fault_injections: db.state.fault_injections || [],
+      machine_test_datasets: db.state.machine_test_datasets || {},
+      registry_plugins: db.state.registry_plugins || [],
+      users_redacted: db.state.users.map((u) => ({ user_id: u.user_id, email: u.email, name: u.name, role: u.role })),
+    });
+  });
+
+  // Module 13: Spare Parts & Maintenance Cost Intelligence
+  app.get('/api/phase2/spare-parts/:machine_id', (req, res) => {
+    const machine = db.getMachine(req.params.machine_id);
+    if (!machine) {
+      res.status(404).json({ error: 'Machine not found.' });
+      return;
+    }
+    res.json(buildSparePartsPlan(machine, db.getComponentsByMachine(machine.machine_id)));
+  });
+
+  // Module 15: AI Industrial Knowledge Centre
+  app.post('/api/phase2/knowledge-query', (req, res) => {
+    const { question, machine_id } = req.body as { question?: string; machine_id?: string };
+    const machine = machine_id ? db.getMachine(machine_id) : db.state.machines[0];
+    if (!machine || !question?.trim()) {
+      res.status(400).json({ error: 'question and valid machine_id are required.' });
+      return;
+    }
+    res.json(
+      queryIndustrialKnowledge({
+        question: question.trim(),
+        machine,
+        components: db.getComponentsByMachine(machine.machine_id),
+        datasets: db.state.dataset_sources,
+        history: db.state.maintenance_history,
+      })
+    );
+  });
+
+  // =========================================================================
   // VITE MIDDLEWARE OR PRODUCTION STATIC SERVING
   // =========================================================================
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : undefined,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

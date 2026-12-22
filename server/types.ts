@@ -35,14 +35,28 @@ export type UniversalMachineType =
   | 'engine'
   | 'mixer'
   | 'valve'
-  | 'packaging_machine';
+  | 'packaging_machine'
+  | 'industrial_sewing_machine'
+  | 'heat_press'
+  | 'textile_machine'
+  | 'automotive_engine'
+  | 'vehicle_bus'
+  | 'heavy_truck'
+  | 'aviation_equipment'
+  | 'agricultural_machine'
+  | 'construction_equipment'
+  | 'welding_machine'
+  | 'printing_machine';
 
 export interface UserRecord {
   user_id: string;
   email: string;
   name: string;
   role: Role;
-  auth_provider?: 'local' | 'gmail';
+  extended_role?: 'super_admin' | 'admin' | 'industrial_engineer' | 'maintenance_engineer' | 'operator' | 'viewer';
+  auth_provider?: 'local' | 'gmail' | 'google_oauth';
+  google_sub?: string;
+  picture_url?: string;
   password_hash: string;
   created_at: string;
   last_login_at?: string;
@@ -57,18 +71,41 @@ export interface FactoryRecord {
   created_at: string;
 }
 
+export type SensorProtocol = 'SIMULATED' | 'MQTT' | 'OPC_UA' | 'MODBUS_TCP' | 'HTTP_API' | 'WEBSOCKET';
+
 export interface SensorConfig {
   sensor_id: string;
   machine_id: string;
   component_id?: string;
   name: string;
-  type: 'temperature' | 'vibration' | 'rpm' | 'current' | 'pressure' | 'acoustic' | 'torque' | 'flow';
+  type:
+    | 'temperature'
+    | 'vibration'
+    | 'rpm'
+    | 'current'
+    | 'pressure'
+    | 'acoustic'
+    | 'torque'
+    | 'flow'
+    | 'oil_level'
+    | 'oil_pressure'
+    | 'humidity'
+    | 'voltage'
+    | 'proximity'
+    | 'position'
+    | 'load'
+    | 'speed';
   unit: string;
   min_normal: number;
   max_normal: number;
   warning_threshold: number;
   critical_threshold: number;
   sampling_hz: number;
+  protocol?: SensorProtocol;
+  source_mode?: 'simulated' | 'connected_live';
+  last_value?: number;
+  last_updated?: string;
+  sensor_health?: 'healthy' | 'degraded' | 'offline';
 }
 
 export interface MachineRecord {
@@ -79,6 +116,20 @@ export interface MachineRecord {
   industry?: string;
   manufacturer: string;
   model: string;
+  serial_number?: string;
+  country_of_origin?: string;
+  heater_rating_w?: number;
+  supply_voltage_v?: number;
+  supply_phase?: string;
+  oil_level_pct?: number;
+  oil_pressure_bar?: number;
+  humidity_pct?: number;
+  voltage_v?: number;
+  specification_provenance?: 'plate_verified' | 'dataset_backed' | 'schematic_estimated' | 'mixed_verified_and_estimated';
+  plate_verified_fields?: string[];
+  unavailable_specs_note?: string;
+  reference_photo_note?: string;
+  reference_photo_url?: string;
   installation_date: string;
   operating_hours: number;
   health_score: number;
@@ -98,6 +149,16 @@ export interface MachineRecord {
   known_failure_modes?: string[];
   model_3d_id?: string;
   cad_asset_url?: string;
+  connection_state?: 'physically_connected' | 'registered_offline' | 'virtual_only' | 'simulated' | 'historical_dataset';
+  operating_environment?: string;
+  technical_doc_url?: string;
+  virtual_removed_components?: string[];
+  active_injected_faults?: Array<{
+    fault_type: string;
+    component_id: string;
+    severity: string;
+    injected_at: string;
+  }>;
   last_updated: string;
   sensors: SensorConfig[];
 }
@@ -631,15 +692,52 @@ export interface MachineComponentRecord {
   component_type: string;
   parent_component_id: string | null;
   mesh_identifier: string;
+  layer_number?: number;
   spatial_coordinates: { x: number; y: number; z: number };
   explode_vector: { x: number; y: number; z: number };
   health_status: HealthStatus;
   associated_sensor_ids: string[];
+  connected_component_ids?: string[];
   metadata: {
     material_spec: string;
     service_interval_hours: number;
     criticality: 'low' | 'medium' | 'high';
+    function_description?: string;
+    operating_conditions?: string;
+    maintenance_instructions?: string;
+    replacement_info?: string;
+    manufacturer_reference?: string;
+    geometry_provenance?: 'verified_cad' | 'procedural_schematic';
   };
+}
+
+export interface SensorGatewayRecord {
+  gateway_id: string;
+  name: string;
+  protocol: SensorProtocol;
+  endpoint: string;
+  status: 'simulated_active' | 'configured_awaiting_broker' | 'connected_live' | 'disconnected';
+  mapped_machine_ids: string[];
+  last_heartbeat?: string;
+  notes: string;
+}
+
+export interface FaultDiagnosisRecord {
+  diagnosis_id: string;
+  machine_id: string;
+  component_id: string;
+  fault_name: string;
+  status: 'suspected' | 'confirmed' | 'cleared';
+  severity: 'info' | 'warning' | 'high' | 'critical';
+  evidence: string[];
+  sensor_measurements: Record<string, number | string>;
+  possible_root_causes: string[];
+  confidence_level: number;
+  recommended_action: string;
+  maintenance_priority: 'low' | 'medium' | 'high' | 'urgent';
+  human_approval_required: true;
+  simulation_flag: boolean;
+  timestamp: string;
 }
 
 export interface SpatialFaultVisualizationRecord {
@@ -786,4 +884,139 @@ export interface DatabaseSchema {
   ar_inspection_sessions: ARInspectionSessionRecord[];
   vr_training_sessions: VRTrainingSessionRecord[];
   failure_simulations: FailureSimulation3DRecord[];
+  sensor_gateways?: SensorGatewayRecord[];
+  fault_diagnoses?: FaultDiagnosisRecord[];
+  registry_plugins?: RegistryPluginRecord[];
+  fault_injections?: FaultInjectionResult[];
+  machine_test_datasets?: Record<string, MachineTestReport[]>;
 }
+
+export type FaultInjectionType =
+  | 'low_oil_level'
+  | 'oil_leakage'
+  | 'high_temperature'
+  | 'abnormal_vibration'
+  | 'bearing_damage'
+  | 'motor_failure'
+  | 'electrical_short_circuit'
+  | 'voltage_fluctuations'
+  | 'sensor_failure'
+  | 'hydraulic_leakage'
+  | 'pressure_loss'
+  | 'gear_damage'
+  | 'mechanical_misalignment'
+  | 'blockage'
+  | 'cooling_system_failure'
+  | 'communication_failure'
+  | 'component_wear'
+  | 'multiple_simultaneous';
+
+export interface RegistryPluginRecord {
+  plugin_id: string;
+  plugin_type: 'machine_class' | 'manufacturer' | 'sensor_type' | 'component_db' | 'cad_asset' | 'fault_model';
+  name: string;
+  vendor: string;
+  version: string;
+  description: string;
+  schema_summary: string;
+  status: 'active' | 'disabled';
+  created_by: string;
+  created_at: string;
+}
+
+export interface InjectedFaultSpec {
+  fault_type: Exclude<FaultInjectionType, 'multiple_simultaneous'>;
+  component_id: string;
+  severity: 'low' | 'moderate' | 'high' | 'critical';
+}
+
+export interface IndependentDetectedFault {
+  fault_signature: string;
+  affected_component_id: string;
+  affected_component_name: string;
+  severity: 'info' | 'warning' | 'high' | 'critical';
+  confidence: number;
+  is_unknown_anomaly: boolean;
+  evidence: string[];
+  possible_root_cause: string;
+  recommended_action: string;
+}
+
+export interface IndependentDetectionResult {
+  detector_version: string;
+  blinded_analysis: true;
+  detection_latency_ms: number;
+  anomaly_detected: boolean;
+  composite_anomaly_score: number;
+  detected_faults: IndependentDetectedFault[];
+  sources_analyzed: string[];
+  evaluated_at: string;
+}
+
+export interface FaultInjectionResult {
+  injection_id: string;
+  machine_id: string;
+  mode: 'single' | 'multi';
+  faults: InjectedFaultSpec[];
+  duration_minutes: number;
+  operating_conditions: {
+    load_pct: number;
+    ambient_temp_c: number;
+    rpm_pct: number;
+    duty_cycle: string;
+  };
+  simulated_telemetry: Record<string, number>;
+  simulated_series: Array<{
+    minute: number;
+    temperature: number;
+    vibration: number;
+    current: number;
+    pressure: number;
+    oil_level_pct: number;
+    voltage_v: number;
+  }>;
+  independent_detection: IndependentDetectionResult;
+  safety_boundary: 'virtual_simulation_only';
+  simulation_flag: true;
+  provenance: 'SIMULATED';
+  created_by: string;
+  created_at: string;
+}
+
+export interface TestScenarioComparison {
+  scenario_id: string;
+  label: string;
+  actual_faults: string[];
+  actual_component_ids: string[];
+  predicted_faults: string[];
+  predicted_component_ids: string[];
+  detection_latency_ms: number;
+  outcome: 'TP' | 'TN' | 'FP' | 'FN';
+  location_match: boolean;
+  confidence: number;
+  evidence_summary: string;
+}
+
+export interface MachineTestReport {
+  report_id: string;
+  machine_id: string;
+  model_key: string;
+  manufacturer: string;
+  model: string;
+  total_scenarios: number;
+  true_positives: number;
+  true_negatives: number;
+  false_positives: number;
+  false_negatives: number;
+  precision: number;
+  recall: number;
+  f1_score: number;
+  location_accuracy_pct: number;
+  avg_detection_latency_ms: number;
+  max_detection_latency_ms: number;
+  scenarios: TestScenarioComparison[];
+  simulation_flag: true;
+  created_by: string;
+  created_at: string;
+}
+

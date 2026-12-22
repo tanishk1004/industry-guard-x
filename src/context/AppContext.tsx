@@ -12,17 +12,24 @@ import {
   EvidenceRecord,
   FactoryRecord,
   FailureSimulation3DRecord,
+  FaultCatalogItem,
+  FaultDiagnosisRecord,
+  FaultInjectionResult,
   IncidentRecord,
   InvestigationRecord,
   Machine3DModelRecord,
   MachineComponentRecord,
   MachineRecord,
+  MachineTestReport,
   MaintenanceWorkOrder,
   ModelEvaluationRecord,
   ModelPredictionRecord,
   ModelRegistryRecord,
   ModelTrainingJobRecord,
   NotificationRecord,
+  PresenceUser,
+  RegistryPluginRecord,
+  SensorGatewayRecord,
   SensorReadingRecord,
   SpatialFaultVisualizationRecord,
   ToastMessage,
@@ -117,6 +124,14 @@ interface BootstrapPayload {
   }>;
   universal_machine_types?: Array<{ id: string; label: string; industry: string }>;
   universal_component_categories?: string[];
+  sensor_gateways?: SensorGatewayRecord[];
+  fault_diagnoses?: FaultDiagnosisRecord[];
+  layer_definitions?: Array<{ layer: number; name: string; description: string }>;
+  presence_users?: PresenceUser[];
+  registry_plugins?: RegistryPluginRecord[];
+  fault_catalog?: FaultCatalogItem[];
+  fault_injections?: FaultInjectionResult[];
+  machine_test_datasets?: Record<string, MachineTestReport[]>;
 }
 
 interface AppContextValue {
@@ -315,6 +330,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshData();
   }, [refreshAuth, refreshData]);
 
+  const wsRef = useRef<WebSocket | null>(null);
+  const authStatusRef = useRef(authStatus);
+  authStatusRef.current = authStatus;
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
+  const machineIdRef = useRef(selectedMachineId);
+  machineIdRef.current = selectedMachineId;
+
+  // Send presence updates on auth/workspace/machine changes
+  useEffect(() => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(
+        JSON.stringify({
+          type: 'presence:update',
+          user_id: authStatus?.user?.user_id,
+          email: authStatus?.user?.email || 'guest@local-viewer',
+          name: authStatus?.user?.name || 'Observer Session',
+          role: authStatus?.user?.role || 'viewer',
+          active_machine_id: selectedMachineId,
+          active_workspace: workspace,
+        })
+      );
+    }
+  }, [authStatus?.user, selectedMachineId, workspace]);
+
   // Real WebSocket telemetry & event listener
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -325,7 +366,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!alive) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       ws = new WebSocket(`${proto}//${window.location.host}/ws/telemetry`);
-      ws.onopen = () => setWsConnected(true);
+      wsRef.current = ws;
+      ws.onopen = () => {
+        setWsConnected(true);
+        ws?.send(
+          JSON.stringify({
+            type: 'presence:update',
+            user_id: authStatusRef.current?.user?.user_id,
+            email: authStatusRef.current?.user?.email || 'guest@local-viewer',
+            name: authStatusRef.current?.user?.name || 'Observer Session',
+            role: authStatusRef.current?.user?.role || 'viewer',
+            active_machine_id: machineIdRef.current,
+            active_workspace: workspaceRef.current,
+          })
+        );
+      };
       ws.onclose = () => {
         setWsConnected(false);
         if (alive) {
@@ -358,9 +413,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             });
             setData((prev) => {
               if (!prev) return prev;
-              const combined = [...prev.sensor_readings, ...newReadings].slice(-140);
+              const combined = [...prev.sensor_readings, ...newReadings].slice(-220);
               return { ...prev, machines, sensor_readings: combined };
             });
+          } else if (msg.event === 'user:presence') {
+            const users = (msg.payload.users as PresenceUser[]) || [];
+            setData((prev) => (prev ? { ...prev, presence_users: users } : prev));
+          } else if (msg.event === 'notification:alert') {
+            const notif = msg.payload.notification as NotificationRecord | undefined;
+            if (notif && !seenNotifIdsRef.current.has(notif.notification_id)) {
+              seenNotifIdsRef.current.add(notif.notification_id);
+              const toastKind: ToastMessage['type'] =
+                notif.severity === 'critical' ? 'error' : notif.severity === 'warning' ? 'warning' : 'info';
+              pushToast(toastKind, notif.title, notif.message);
+              if (soundEnabledRef.current) {
+                playAlertSound(toastKind);
+              }
+            }
+          } else if (msg.event === 'component:updated' || msg.event === 'machine:updated' || msg.event === 'fault:detected') {
+            refreshData();
           } else if (
             msg.event === 'machines:updated' ||
             msg.event === 'investigation:completed' ||

@@ -844,6 +844,278 @@ export function buildProceduralMachine(
     cam.position.set(0.15, 1.72, 0);
     camGrp.add(cam);
     registerPart('pkg_vision_cam', camGrp);
+  } else if (resolvedType === 'industrial_sewing_machine') {
+    const matEnamelWhite = makeMaterial(0xe2e8f0, 0.18, 0.42);
+    const matChrome = makeMaterial(0xf1f5f9, 0.96, 0.14);
+    const matOilAmber = makeMaterial(0xd97706, 0.12, 0.35, { transparent: true, opacity: 0.72 });
+    const matCircuitGreen = makeMaterial(0x15803d, 0.2, 0.65);
+
+    // Layer 1: Bed Plate
+    const bedGrp = new THREE.Group();
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.16, 0.92), matEnamelWhite);
+    bed.position.set(0, 0.24, 0);
+    bedGrp.add(bed);
+    const throat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 0.34), matChrome);
+    throat.position.set(-0.76, 0.33, 0);
+    bedGrp.add(throat);
+    for (const x of [-0.92, 0.92]) {
+      for (const z of [-0.36, 0.36]) {
+        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.16, 12), matRubber);
+        foot.position.set(x, 0.08, z);
+        bedGrp.add(foot);
+      }
+    }
+    registerPart('sew_bed_plate', bedGrp, false, new THREE.Vector3(0, -0.55, 0));
+
+    // Layer 7: Oil Reservoir & Lubrication System
+    const oilGrp = new THREE.Group();
+    const pan = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.11, 0.7), matDarkSteel);
+    pan.position.set(0, 0.105, 0);
+    oilGrp.add(pan);
+    const fluid = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.06, 0.58), matOilAmber);
+    fluid.position.set(0, 0.11, 0);
+    oilGrp.add(fluid);
+    const oilLine = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.62, 10), matCopper);
+    oilLine.rotation.z = Math.PI / 2;
+    oilLine.position.set(-0.25, 0.16, 0.24);
+    oilGrp.add(oilLine);
+    const sightGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.05, 16), matOilAmber);
+    sightGlass.rotation.x = Math.PI / 2;
+    sightGlass.position.set(0.32, 0.25, 0.45);
+    oilGrp.add(sightGlass);
+    registerPart('sew_oil_pan', oilGrp, false, new THREE.Vector3(0, -0.95, 0));
+
+    // Layer 2: Upper Arm Housing & Protective Casing (Outer Shell)
+    const armGrp = new THREE.Group();
+    const column = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.82, 0.56), matEnamelWhite);
+    column.position.set(0.62, 0.72, 0);
+    armGrp.add(column);
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.34, 0.48), matEnamelWhite);
+    bridge.position.set(-0.1, 0.98, 0);
+    armGrp.add(bridge);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.54, 0.42), matEnamelWhite);
+    head.position.set(-0.82, 0.86, 0);
+    armGrp.add(head);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.05, 0.5), matIndustrialBlue);
+    stripe.position.set(0.02, 0.96, 0);
+    armGrp.add(stripe);
+    registerPart('sew_arm_housing', armGrp, true, new THREE.Vector3(0, 1.05, -0.4));
+
+    // Layer 3: Needle Bar & Presser Foot
+    const needleGrp = new THREE.Group();
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.56, 14), matChrome);
+    bar.position.set(-0.82, 0.64, 0);
+    needleGrp.add(bar);
+    const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.002, 0.24, 8), matMachinedSteel);
+    needle.position.set(-0.82, 0.36, 0);
+    needleGrp.add(needle);
+    const presser = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.025, 0.07), matChrome);
+    presser.position.set(-0.82, 0.34, 0.04);
+    needleGrp.add(presser);
+    const presserBar = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.42, 12), matMachinedSteel);
+    presserBar.position.set(-0.74, 0.56, 0.05);
+    needleGrp.add(presserBar);
+    registerPart('sew_needle_bar', needleGrp, false, new THREE.Vector3(-1.0, 0.45, 0.25));
+
+    // Layer 11: Thread Tension Assembly & Take-Up Lever
+    const tensionGrp = new THREE.Group();
+    const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.072, 0.14, 18), matChrome);
+    dial.rotation.x = Math.PI / 2;
+    dial.position.set(-0.86, 0.9, 0.28);
+    tensionGrp.add(dial);
+    const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.06, 16), matSafetyOrange);
+    knob.rotation.x = Math.PI / 2;
+    knob.position.set(-0.86, 0.9, 0.35);
+    tensionGrp.add(knob);
+    const lever = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.22, 0.025), matChrome);
+    lever.position.set(-0.86, 1.12, 0.18);
+    tensionGrp.add(lever);
+    registerPart('sew_thread_tension', tensionGrp, false, new THREE.Vector3(-1.15, 0.65, 0.75));
+
+    // Layer 4: Electronic Control Panel
+    const panelGrp = new THREE.Group();
+    const pbox = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.28, 0.12), matPolymer);
+    pbox.position.set(0.55, 0.96, 0.33);
+    panelGrp.add(pbox);
+    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.02), matIndustrialBlue);
+    screen.position.set(0.55, 0.99, 0.39);
+    panelGrp.add(screen);
+    const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.02), matCircuitGreen);
+    pcb.position.set(0.55, 0.96, 0.29);
+    panelGrp.add(pcb);
+    registerPart('sew_control_panel', panelGrp, false, new THREE.Vector3(0.7, 0.85, 0.95));
+
+    // Layer 5: Servo / Drive Motor
+    const motorGrp = new THREE.Group();
+    const mBody = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.42, 22), matDarkSteel);
+    mBody.rotation.z = Math.PI / 2;
+    mBody.position.set(0.78, 0.56, -0.34);
+    motorGrp.add(mBody);
+    const mCore = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.34, 18), matCopper);
+    mCore.rotation.z = Math.PI / 2;
+    mCore.position.set(0.78, 0.56, -0.34);
+    motorGrp.add(mCore);
+    registerPart('sew_drive_motor', motorGrp, false, new THREE.Vector3(1.25, 0.2, -0.75));
+
+    // Layer 6: Handwheel, Pulley & Belt Transmission
+    const wheelGrp = new THREE.Group();
+    wheelGrp.position.set(0.98, 0.9, 0);
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.11, 28), matChrome);
+    wheel.rotation.z = Math.PI / 2;
+    wheelGrp.add(wheel);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.026, 12, 28), matDarkSteel);
+    rim.rotation.y = Math.PI / 2;
+    wheelGrp.add(rim);
+    rotatingParts.push(wheelGrp);
+    registerPart('sew_handwheel', wheelGrp, false, new THREE.Vector3(1.45, 0.25, 0));
+
+    // Layer 8: Internal Main Shaft & Bearings
+    const shaftGrp = new THREE.Group();
+    shaftGrp.position.set(0.05, 0.92, 0);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 1.75, 20), matMachinedSteel);
+    shaft.rotation.z = Math.PI / 2;
+    shaftGrp.add(shaft);
+    const brgL = new THREE.Group();
+    brgL.position.set(-0.62, 0, 0);
+    addBearingRing(brgL, 0.12, 0.055, 0.08, matMachinedSteel, matBrass);
+    shaftGrp.add(brgL);
+    const brgR = new THREE.Group();
+    brgR.position.set(0.55, 0, 0);
+    addBearingRing(brgR, 0.12, 0.055, 0.08, matMachinedSteel, matBrass);
+    shaftGrp.add(brgR);
+    rotatingParts.push(shaftGrp);
+    registerPart('sew_main_shaft', shaftGrp, false, new THREE.Vector3(0.35, 0.35, -0.8));
+
+    // Layer 8: Rotary Hook / Bobbin Assembly
+    const hookGrp = new THREE.Group();
+    hookGrp.position.set(-0.82, 0.21, 0);
+    const hook = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.09, 22), matBrass);
+    hookGrp.add(hook);
+    const bobbin = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.06, 16), matChrome);
+    hookGrp.add(bobbin);
+    rotatingParts.push(hookGrp);
+    registerPart('sew_hook_assembly', hookGrp, false, new THREE.Vector3(-1.15, -0.35, 0.6));
+
+    // Layer 10: Feed Dog
+    const feedGrp = new THREE.Group();
+    const dog = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.14), matCastIron);
+    dog.position.set(-0.76, 0.33, 0.05);
+    feedGrp.add(dog);
+    registerPart('sew_feed_dog', feedGrp, false, new THREE.Vector3(-0.65, -0.2, 0.85));
+
+    // Layer 9: Sensor Probes & Wiring Harness
+    const wireGrp = new THREE.Group();
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.55, 0.86, 0.28),
+      new THREE.Vector3(0.38, 0.56, 0.24),
+      new THREE.Vector3(0.15, 0.22, 0.26),
+      new THREE.Vector3(-0.45, 0.16, 0.24),
+    ]);
+    const loom = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.018, 8, false), matSafetyOrange);
+    wireGrp.add(loom);
+    registerPart('sew_wiring_harness', wireGrp, false, new THREE.Vector3(0.45, 0.15, 1.05));
+  } else if (resolvedType === 'heat_press') {
+    const matRedChassis = makeMaterial(0xb91c1c, 0.35, 0.44);
+    const matSilicone = makeMaterial(0x334155, 0.04, 0.92);
+    const matAluminum = makeMaterial(0xe2e8f0, 0.88, 0.26);
+    const matHeaterGlow = makeMaterial(0xea580c, 0.72, 0.32, { emissive: 0x9a3412, emissiveIntensity: 0.45 });
+
+    // Layer 1: Steel Base Frame
+    const baseGrp = new THREE.Group();
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.18, 1.35), matDarkSteel);
+    chassis.position.set(0, 0.09, 0);
+    baseGrp.add(chassis);
+    const rearPost = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.62, 0.28), matRedChassis);
+    rearPost.position.set(0, 0.45, -0.5);
+    baseGrp.add(rearPost);
+    registerPart('hp_base_frame', baseGrp, false, new THREE.Vector3(0, -0.65, 0));
+
+    // Layer 2: Lower Silicone Platen
+    const botGrp = new THREE.Group();
+    const lowerMetal = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.07, 1.05), matAluminum);
+    lowerMetal.position.set(0, 0.25, 0.08);
+    botGrp.add(lowerMetal);
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.08, 1.02), matSilicone);
+    pad.position.set(0, 0.32, 0.08);
+    botGrp.add(pad);
+    registerPart('hp_bottom_platen', botGrp, false, new THREE.Vector3(0, -0.25, 0.65));
+
+    // Layer 2: Upper Heated Platen Housing (Outer Shell)
+    const topGrp = new THREE.Group();
+    const upperCover = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.16, 1.06), matRedChassis);
+    upperCover.position.set(0, 0.9, 0.08);
+    topGrp.add(upperCover);
+    const solePlate = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.05, 1.04), matAluminum);
+    solePlate.position.set(0, 0.8, 0.08);
+    topGrp.add(solePlate);
+    registerPart('hp_top_platen', topGrp, true, new THREE.Vector3(0, 0.85, 0.35));
+
+    // Layer 11: 700 W Heating Element Coil (Internal!)
+    const coilGrp = new THREE.Group();
+    const coilCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.46, 0.85, -0.28),
+      new THREE.Vector3(0.46, 0.85, -0.28),
+      new THREE.Vector3(0.46, 0.85, -0.05),
+      new THREE.Vector3(-0.46, 0.85, -0.05),
+      new THREE.Vector3(-0.46, 0.85, 0.18),
+      new THREE.Vector3(0.46, 0.85, 0.18),
+      new THREE.Vector3(0.46, 0.85, 0.4),
+      new THREE.Vector3(-0.46, 0.85, 0.4),
+    ]);
+    const coil = new THREE.Mesh(new THREE.TubeGeometry(coilCurve, 48, 0.032, 10, false), matHeaterGlow);
+    coilGrp.add(coil);
+    registerPart('hp_heater_coil', coilGrp, false, new THREE.Vector3(-0.95, 0.55, 0.7));
+
+    // Layer 3: Clamshell Lever Arm & Pressure Adjustment Knob
+    const armGrp = new THREE.Group();
+    const armBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 1.08), matDarkSteel);
+    armBar.position.set(0, 1.06, -0.06);
+    armGrp.add(armBar);
+    const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.16, 16), matPolymer);
+    knob.position.set(0, 1.24, 0.08);
+    armGrp.add(knob);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.92, 14), matMachinedSteel);
+    handle.rotation.z = Math.PI / 2;
+    handle.position.set(0, 1.05, 0.74);
+    armGrp.add(handle);
+    registerPart('hp_press_arm', armGrp, false, new THREE.Vector3(0, 1.25, -0.55));
+
+    // Layer 8: Hinge Pivot Shaft & Bushings
+    const pivotGrp = new THREE.Group();
+    pivotGrp.position.set(0, 0.76, -0.52);
+    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.58, 18), matMachinedSteel);
+    pin.rotation.z = Math.PI / 2;
+    pivotGrp.add(pin);
+    const bushL = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.1, 18), matBrass);
+    bushL.rotation.z = Math.PI / 2;
+    bushL.position.set(-0.22, 0, 0);
+    pivotGrp.add(bushL);
+    const bushR = bushL.clone();
+    bushR.position.set(0.22, 0, 0);
+    pivotGrp.add(bushR);
+    registerPart('hp_pivot_bearing', pivotGrp, false, new THREE.Vector3(0, 0.2, -1.15));
+
+    // Layer 4: Digital PID Temp Controller & 220 VAC Relay Box
+    const ctrlGrp = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 0.44), matPolymer);
+    box.position.set(0.76, 0.48, 0.22);
+    ctrlGrp.add(box);
+    const disp = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.12, 0.22), matIndustrialBlue);
+    disp.position.set(0.92, 0.54, 0.22);
+    ctrlGrp.add(disp);
+    registerPart('hp_pid_controller', ctrlGrp, false, new THREE.Vector3(1.15, 0.35, 0.6));
+
+    // Layer 9: High-Temp Wiring Loom
+    const wireGrp = new THREE.Group();
+    const wc = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.62, 0.52, 0.18),
+      new THREE.Vector3(0.45, 0.66, -0.36),
+      new THREE.Vector3(0.12, 0.84, -0.45),
+      new THREE.Vector3(0.0, 0.85, -0.25),
+    ]);
+    const wmesh = new THREE.Mesh(new THREE.TubeGeometry(wc, 22, 0.02, 8, false), matSafetyOrange);
+    wireGrp.add(wmesh);
+    registerPart('hp_wiring_loom', wireGrp, false, new THREE.Vector3(0.9, 0.3, -0.65));
   } else {
     // Universal fallback rotating assembly for custom machine types
     const baseGrp = new THREE.Group();

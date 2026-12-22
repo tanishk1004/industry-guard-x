@@ -39,6 +39,8 @@ export const DigitalTwinExplorerWorkspace: React.FC<{ initialMode?: TwinViewMode
   const [isolatedId, setIsolatedId] = useState<string | null>(null);
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
   const [showLabels, setShowLabels] = useState<boolean>(true);
+  const [activeLayers, setActiveLayers] = useState<Set<number>>(() => new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]));
+  const [showLayersPanel, setShowLayersPanel] = useState<boolean>(false);
   const [progressionSim, setProgressionSim] = useState<FailureSimulation3DRecord | null>(null);
   const [stageIdx, setStageIdx] = useState<number>(0);
   const [playingTimeline, setPlayingTimeline] = useState<boolean>(false);
@@ -124,6 +126,33 @@ export const DigitalTwinExplorerWorkspace: React.FC<{ initialMode?: TwinViewMode
     });
   };
 
+  const handleVirtualAction = async (compId: string, action: 'remove' | 'replace' | 'restore') => {
+    try {
+      await apiFetch(`/api/digital-twin/components/${compId}/virtual-action`, {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      });
+      await refreshData();
+      setHiddenIds((prev) => {
+        const next = new Set(prev);
+        if (action === 'remove') next.add(compId);
+        else next.delete(compId);
+        return next;
+      });
+      pushToast('info', `Virtual Component ${action.toUpperCase()}`, `Synced across 3D, AR & VR views.`);
+    } catch (err) {
+      pushToast('error', 'Action Failed', err instanceof Error ? err.message : 'Sign in required.');
+    }
+  };
+
+  const effectiveHiddenIds = useMemo(() => {
+    const merged = new Set(hiddenIds);
+    for (const id of machine?.virtual_removed_components || []) merged.add(id);
+    return merged;
+  }, [hiddenIds, machine?.virtual_removed_components]);
+
+  const coversOpen = !activeLayers.has(1) && !activeLayers.has(2);
+
   const healthMeta = (status: string) => {
     switch (status) {
       case 'critical':
@@ -155,6 +184,40 @@ export const DigitalTwinExplorerWorkspace: React.FC<{ initialMode?: TwinViewMode
 
         <div className="flex flex-wrap items-center gap-2">
           <button
+            onClick={() =>
+              setActiveLayers(
+                coversOpen
+                  ? new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+                  : new Set([3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+              )
+            }
+            className={`px-3 py-1.5 text-xs font-medium rounded border whitespace-nowrap cursor-pointer ${
+              coversOpen ? 'border-[#F59E0B] bg-[#F59E0B]/15 text-[#F59E0B]' : 'border-slate-800 bg-[#172437] text-[#F8FAFC]'
+            }`}
+          >
+            {coversOpen ? 'Close Virtual Covers' : 'Open Virtual Covers'}
+          </button>
+          <button
+            onClick={() => setShowLayersPanel((v) => !v)}
+            className={`px-3 py-1.5 text-xs font-medium rounded border whitespace-nowrap cursor-pointer ${
+              showLayersPanel ? 'border-[#00C8E8] bg-[#00C8E8]/15 text-[#00C8E8]' : 'border-slate-800 bg-[#172437] text-[#F8FAFC]'
+            }`}
+          >
+            12-Layer Control ({activeLayers.size}/12)
+          </button>
+          <button
+            onClick={() => {
+              setViewMode('normal');
+              setExplodeFactor(0);
+              setIsolatedId(null);
+              setHiddenIds(new Set());
+              setActiveLayers(new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]));
+            }}
+            className="px-3 py-1.5 text-xs font-medium rounded border border-slate-800 bg-[#172437] text-[#F8FAFC] hover:border-[#22C55E] whitespace-nowrap cursor-pointer"
+          >
+            Restore Assembled
+          </button>
+          <button
             onClick={() => setShowLabels((v) => !v)}
             className="px-3 py-1.5 text-xs font-medium rounded border border-slate-800 bg-[#172437] text-[#F8FAFC] hover:border-[#00C8E8] whitespace-nowrap"
           >
@@ -175,6 +238,59 @@ export const DigitalTwinExplorerWorkspace: React.FC<{ initialMode?: TwinViewMode
           </button>
         </div>
       </div>
+
+      {showLayersPanel && (
+        <div className="bg-[#111C2D] border border-[#00C8E8]/40 rounded-lg p-3 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-[#F8FAFC]">Independent 12-Layer Visualization Controls</span>
+            <div className="flex flex-wrap gap-2 text-[11px]">
+              <button onClick={() => setActiveLayers(new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]))} className="text-[#00C8E8] cursor-pointer">All Systems</button>
+              <button onClick={() => setActiveLayers(new Set([3, 6, 8, 10, 11]))} className="text-[#CBD5E1] cursor-pointer">Mechanical</button>
+              <button onClick={() => setActiveLayers(new Set([4, 5, 9]))} className="text-[#38BDF8] cursor-pointer">Electrical</button>
+              <button onClick={() => setActiveLayers(new Set([7, 11]))} className="text-[#F59E0B] cursor-pointer">Hydraulic / Pneumatic</button>
+              <button onClick={() => setActiveLayers(new Set([3, 4, 5, 6, 7, 8, 9, 11, 12]))} className="text-[#F59E0B] cursor-pointer">Hide Covers</button>
+              <button onClick={() => setActiveLayers(new Set([12]))} className="text-[#EF4444] cursor-pointer">Fault Regions Only</button>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-1.5">
+            {(data?.layer_definitions || [
+              { layer: 1, name: 'Complete Exterior' },
+              { layer: 2, name: 'Outer Casing' },
+              { layer: 3, name: 'Mechanical' },
+              { layer: 4, name: 'Electrical' },
+              { layer: 5, name: 'Motors & Drives' },
+              { layer: 6, name: 'Transmission/Gears' },
+              { layer: 7, name: 'Hydraulics/Lubrication' },
+              { layer: 8, name: 'Shafts & Bearings' },
+              { layer: 9, name: 'Sensors & Wiring' },
+              { layer: 10, name: 'Component Level' },
+              { layer: 11, name: 'Subcomponents' },
+              { layer: 12, name: 'Fault Regions' },
+            ]).map((ld) => {
+              const on = activeLayers.has(ld.layer);
+              return (
+                <button
+                  key={ld.layer}
+                  onClick={() =>
+                    setActiveLayers((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(ld.layer)) next.delete(ld.layer);
+                      else next.add(ld.layer);
+                      return next;
+                    })
+                  }
+                  className={`px-2 py-1.5 rounded border text-left text-[11px] truncate cursor-pointer ${
+                    on ? 'bg-[#00C8E8]/15 border-[#00C8E8]/60 text-[#F8FAFC]' : 'bg-[#0B1220] border-slate-800 text-[#64748B]'
+                  }`}
+                >
+                  <span className="font-mono text-[#00C8E8] mr-1">L{ld.layer}</span>
+                  {ld.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Color & Evidence Legend (Never Hue-Only) */}
       <div className="bg-[#111C2D] border border-slate-800/80 rounded-lg px-4 py-2 flex flex-wrap items-center gap-4 text-xs text-[#94A3B8]">
@@ -317,7 +433,8 @@ export const DigitalTwinExplorerWorkspace: React.FC<{ initialMode?: TwinViewMode
             explodeFactor={explodeFactor}
             onChangeExplodeFactor={setExplodeFactor}
             isolatedComponentId={isolatedId}
-            hiddenComponentIds={hiddenIds}
+            hiddenComponentIds={effectiveHiddenIds}
+            activeLayers={activeLayers}
             showLabels={showLabels}
             highlightedOverrideIds={currentStage?.affected_components}
             highlightedOverrideStatus={currentStage?.status}
@@ -416,8 +533,25 @@ export const DigitalTwinExplorerWorkspace: React.FC<{ initialMode?: TwinViewMode
                 </div>
                 <h3 className="text-base font-bold text-[#F8FAFC] mt-0.5">{selectedComponent.component_name}</h3>
                 <div className="text-xs text-[#94A3B8] mt-1">
-                  {selectedComponent.metadata.material_spec} · Criticality: {selectedComponent.metadata.criticality}
+                  {selectedComponent.metadata.material_spec} · Criticality: {selectedComponent.metadata.criticality} · Layer {selectedComponent.layer_number || 3}
                 </div>
+                {selectedComponent.metadata.function_description && (
+                  <p className="text-xs text-[#CBD5E1] mt-1.5">{selectedComponent.metadata.function_description}</p>
+                )}
+                {selectedComponent.metadata.maintenance_instructions && (
+                  <p className="text-[11px] text-[#00C8E8] mt-1">Maintenance: {selectedComponent.metadata.maintenance_instructions}</p>
+                )}
+                {selectedComponent.connected_component_ids && selectedComponent.connected_component_ids.length > 0 && (
+                  <div className="text-[11px] text-[#94A3B8] mt-1">
+                    Connected: <span className="font-mono text-[#CBD5E1]">{selectedComponent.connected_component_ids.join(', ')}</span>
+                  </div>
+                )}
+                {machine.plate_verified_fields && (
+                  <div className="mt-2 bg-[#0B1220] border border-slate-800 rounded p-2 text-[10px] text-[#94A3B8]">
+                    <span className="text-[#22C55E] font-mono uppercase">Plate-verified:</span> {machine.plate_verified_fields.join(', ')}
+                    {machine.unavailable_specs_note && <div className="mt-1 text-[#F59E0B]">{machine.unavailable_specs_note}</div>}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-2 text-xs">
@@ -432,6 +566,39 @@ export const DigitalTwinExplorerWorkspace: React.FC<{ initialMode?: TwinViewMode
                   <div className="font-mono tabular-nums text-[#F8FAFC] mt-0.5">
                     {selectedComponent.metadata.service_interval_hours.toLocaleString()} hrs
                   </div>
+                </div>
+              </div>
+
+              {/* Healthy vs Faulty Comparison & Virtual Remove / Replace */}
+              <div className="bg-[#0B1220] border border-slate-800 rounded p-2.5 space-y-2 text-[11px]">
+                <div className="font-semibold text-[#F8FAFC]">Healthy vs Current Condition</div>
+                <div className="grid grid-cols-2 gap-2 font-mono text-[10px]">
+                  <div className="bg-[#111C2D] rounded p-2 border border-[#22C55E]/30">
+                    <div className="text-[#22C55E]">HEALTHY BASELINE</div>
+                    <div className="text-[#CBD5E1] mt-0.5">State: Nominal</div>
+                    <div className="text-[#94A3B8]">Vib &le; 2.2 mm/s</div>
+                  </div>
+                  <div className={`bg-[#111C2D] rounded p-2 border ${selectedComponent.health_status === 'healthy' ? 'border-[#22C55E]/30' : 'border-[#EF4444]/50'}`}>
+                    <div className={selectedComponent.health_status === 'healthy' ? 'text-[#22C55E]' : 'text-[#EF4444]'}>
+                      CURRENT ({selectedComponent.health_status.toUpperCase()})
+                    </div>
+                    <div className="text-[#CBD5E1] mt-0.5">Temp: {machine.temperature.toFixed(1)}°C</div>
+                    <div className="text-[#94A3B8]">Vib: {machine.vibration.toFixed(2)} mm/s</div>
+                  </div>
+                </div>
+                <div className="flex gap-1.5 pt-0.5">
+                  <button
+                    onClick={() => handleVirtualAction(selectedComponent.component_id, 'remove')}
+                    className="flex-1 py-1 rounded border border-slate-700 bg-[#172437] text-[#F59E0B] hover:border-[#F59E0B] cursor-pointer"
+                  >
+                    Virtual Remove
+                  </button>
+                  <button
+                    onClick={() => handleVirtualAction(selectedComponent.component_id, 'replace')}
+                    className="flex-1 py-1 rounded border border-slate-700 bg-[#172437] text-[#22C55E] hover:border-[#22C55E] cursor-pointer"
+                  >
+                    Virtual Replace
+                  </button>
                 </div>
               </div>
 

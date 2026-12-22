@@ -17,6 +17,7 @@ import {
   buildExtendedCatalogDatasets,
   buildExtendedUniversalMachines,
 } from './universalRegistry.ts';
+import { buildSevenPromptMachines } from './garmentMachines.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'industrial_guard_x.json');
@@ -796,6 +797,7 @@ function createInitialDatabase(): DatabaseSchema {
   const { machines, sensors, readings } = buildInitialMachines();
   const { models, components } = buildInitial3DModelsAndComponents();
   const extMachines = buildExtendedUniversalMachines();
+  const garmentFleet = buildSevenPromptMachines();
   const allDatasets = [...buildInitialDatasets(), ...buildExtendedCatalogDatasets()];
   const now = new Date().toISOString();
 
@@ -818,8 +820,8 @@ function createInitialDatabase(): DatabaseSchema {
   machines[2].model_3d_id = '3D-M003';
   machines[2].provenance = 'SIMULATED';
 
-  // Deterministic 24-point historical telemetry buffer for all M001-M018 machines
-  const allFleetMachines = [...machines, ...extMachines.machines];
+  // Deterministic 24-point historical telemetry buffer for all M001-M025 machines
+  const allFleetMachines = [...machines, ...extMachines.machines, ...garmentFleet.machines];
   const existingReadingMachines = new Set(readings.map((r) => r.machine_id));
   const nowMs = Date.now();
   for (let i = 23; i >= 0; i--) {
@@ -828,6 +830,7 @@ function createInitialDatabase(): DatabaseSchema {
       if (existingReadingMachines.has(m.machine_id)) continue;
       const codeSum = m.machine_id.split('').reduce((a, ch) => a + ch.charCodeAt(0), 0);
       const wave = Math.sin(i * 0.45 + codeSum) * 0.35;
+      const currScale = m.current < 10 ? 0.12 : 2.1;
       readings.push({
         reading_id: `RD-${m.machine_id}-${i}`,
         machine_id: m.machine_id,
@@ -836,9 +839,9 @@ function createInitialDatabase(): DatabaseSchema {
         temperature: Number((m.temperature + wave * 1.4).toFixed(2)),
         vibration: Number(Math.max(0.2, m.vibration + Math.abs(wave) * 0.18).toFixed(2)),
         rpm: m.rpm > 0 ? Math.max(0, Math.round(m.rpm + wave * 4)) : 0,
-        current: Number((m.current + wave * 2.1).toFixed(2)),
+        current: Number(Math.max(0.1, m.current + wave * currScale).toFixed(2)),
         pressure: m.pressure > 0 ? Number((m.pressure + wave * 0.08).toFixed(2)) : 0,
-        energy_kw: Number((m.energy_kw + wave * 1.1).toFixed(2)),
+        energy_kw: Number(Math.max(0.05, m.energy_kw + wave * (m.energy_kw < 5 ? 0.05 : 1.1)).toFixed(2)),
         health_score: m.health_score,
         anomaly_score: m.operational_state === 'warning' ? 0.48 : 0.08,
         simulation_flag: true,
@@ -875,9 +878,10 @@ function createInitialDatabase(): DatabaseSchema {
         timezone: 'UTC+1',
         created_at: now,
       },
+      ...garmentFleet.factories,
     ],
     machines: allFleetMachines,
-    sensors: [...sensors, ...extMachines.sensors],
+    sensors: [...sensors, ...extMachines.sensors, ...garmentFleet.sensors],
     sensor_readings: readings,
     dataset_sources: build28DatasetSources(),
     datasets: allDatasets,
@@ -939,12 +943,14 @@ function createInitialDatabase(): DatabaseSchema {
       },
     ],
     audit_logs: [],
-    machine_3d_models: [...models, ...extMachines.models3d],
-    machine_components: [...components, ...extMachines.components],
+    machine_3d_models: [...models, ...extMachines.models3d, ...garmentFleet.models3d],
+    machine_components: [...components, ...extMachines.components, ...garmentFleet.components],
     spatial_fault_visualizations: [],
     ar_inspection_sessions: [],
     vr_training_sessions: [],
     failure_simulations: [],
+    sensor_gateways: garmentFleet.gateways,
+    fault_diagnoses: [],
   };
 }
 
@@ -1000,6 +1006,12 @@ class IndustrialDatabase {
         const existingCompIds = new Set((this.data.machine_components || []).map((c) => c.component_id));
         for (const c of defaults.machine_components) {
           if (!existingCompIds.has(c.component_id)) this.data.machine_components.push(c);
+        }
+        if (!this.data.sensor_gateways || this.data.sensor_gateways.length === 0) {
+          this.data.sensor_gateways = defaults.sensor_gateways;
+        }
+        if (!this.data.fault_diagnoses) {
+          this.data.fault_diagnoses = [];
         }
       } catch {
         this.data = createInitialDatabase();

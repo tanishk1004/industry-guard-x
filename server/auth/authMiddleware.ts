@@ -1,10 +1,30 @@
 import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
 import type { Request, Response, NextFunction } from 'express';
 import { db, UPLOAD_DIR } from '../db/store.ts';
 import { Role, UserRecord } from '../types.ts';
 
-const TOKEN_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+function resolveSessionSecret(): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim()) {
+    return process.env.SESSION_SECRET.trim();
+  }
+  const secretFile = path.resolve(process.cwd(), 'data', '.session_secret');
+  try {
+    if (fs.existsSync(secretFile)) {
+      const existing = fs.readFileSync(secretFile, 'utf-8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    fs.mkdirSync(path.dirname(secretFile), { recursive: true });
+    const fresh = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(secretFile, fresh, { mode: 0o600 });
+    return fresh;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const TOKEN_SECRET = resolveSessionSecret();
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 const revokedTokens = new Set<string>();
 

@@ -21,6 +21,13 @@ import { ModelTrainingWorkspace } from './components/workspaces/ModelTrainingWor
 import { ReportsWorkspace } from './components/workspaces/ReportsWorkspace';
 import { CopilotWorkspace } from './components/workspaces/CopilotWorkspace';
 import { SettingsWorkspace } from './components/workspaces/SettingsWorkspace';
+import { UniversalTestingLabWorkspace } from './components/workspaces/UniversalTestingLabWorkspace';
+import { ComponentKnowledgeGraphWorkspace } from './components/workspaces/ComponentKnowledgeGraphWorkspace';
+import { LiveSensorMonitoringWorkspace } from './components/workspaces/LiveSensorMonitoringWorkspace';
+import { AccessManagementWorkspace } from './components/workspaces/AccessManagementWorkspace';
+import { FaultStudioWorkspace } from './components/workspaces/FaultStudioWorkspace';
+import { Phase2IntelligenceWorkspace } from './components/workspaces/Phase2IntelligenceWorkspace';
+import { Phase2OperationsWorkspace } from './components/workspaces/Phase2OperationsWorkspace';
 
 const WorkspaceRouter: React.FC = () => {
   const { workspace, loading } = useApp();
@@ -82,6 +89,20 @@ const WorkspaceRouter: React.FC = () => {
       return <CopilotWorkspace />;
     case 'settings':
       return <SettingsWorkspace />;
+    case 'testing_lab':
+      return <UniversalTestingLabWorkspace />;
+    case 'knowledge_graph':
+      return <ComponentKnowledgeGraphWorkspace />;
+    case 'sensor_monitoring':
+      return <LiveSensorMonitoringWorkspace />;
+    case 'access_management':
+      return <AccessManagementWorkspace />;
+    case 'fault_studio':
+      return <FaultStudioWorkspace />;
+    case 'phase2_ai':
+      return <Phase2IntelligenceWorkspace />;
+    case 'phase2_ops':
+      return <Phase2OperationsWorkspace />;
     default:
       return <CommandCenterWorkspace />;
   }

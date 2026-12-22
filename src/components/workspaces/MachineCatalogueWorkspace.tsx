@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Box,
+  Camera,
   Cpu,
   Layers,
   Link2,
@@ -120,6 +121,28 @@ export const MachineCatalogueWorkspace: React.FC<{ initialTab?: 'machines' | 'co
     }
   };
 
+  const handlePhotoUpload = async (machineId: string, file: File) => {
+    setBusyId(machineId);
+    const fd = new FormData();
+    fd.append('photo', file);
+    try {
+      await apiFetch<{ machine: { machine_id: string; reference_photo_url?: string } }>(
+        `/api/machines/${machineId}/photo`,
+        {
+          method: 'POST',
+          body: fd,
+        }
+      );
+      await refreshData();
+      setSelectedMachineId(machineId);
+      pushToast('success', 'Plate Photo Uploaded', `Reference photo attached to ${machineId}.`);
+    } catch (err) {
+      pushToast('error', 'Photo Upload Failed', err instanceof Error ? err.message : 'Sign in required.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleBindDataset = async (machineId: string, datasetId: string) => {
     setBusyId(machineId);
     try {
@@ -149,7 +172,7 @@ export const MachineCatalogueWorkspace: React.FC<{ initialTab?: 'machines' | 'co
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
         <div>
           <div className="text-[11px] font-mono uppercase tracking-wider text-[#00C8E8]">
-            20 Universal Machine Classes · 20 Component Categories · Live 3D CAD Support
+            {machineTypes.length} Universal Machine Classes · {componentCategories.length} Component Categories · Live 3D CAD Support
           </div>
           <h1 className="text-xl font-bold text-[#F8FAFC] mt-0.5">Universal Machine & Component Library</h1>
           <p className="text-xs text-[#94A3B8] mt-1">
@@ -181,7 +204,7 @@ export const MachineCatalogueWorkspace: React.FC<{ initialTab?: 'machines' | 'co
             />
           </div>
           <div>
-            <label className="block text-[11px] text-[#94A3B8] mb-1">Machine Type (20 Classes)</label>
+            <label className="block text-[11px] text-[#94A3B8] mb-1">Machine Type ({machineTypes.length} Classes)</label>
             <select
               value={newType}
               onChange={(e) => setNewType(e.target.value as UniversalMachineType)}
@@ -284,7 +307,7 @@ export const MachineCatalogueWorkspace: React.FC<{ initialTab?: 'machines' | 'co
               onChange={(e) => setTypeFilter(e.target.value)}
               className="bg-[#0B1220] border border-slate-700 rounded px-2.5 py-1.5 text-xs text-[#F8FAFC]"
             >
-              <option value="all">All 20 Machine Types</option>
+              <option value="all">All {machineTypes.length} Machine Types</option>
               {machineTypes.map((mt) => (
                 <option key={mt.id} value={mt.id}>
                   {mt.label}
@@ -358,6 +381,53 @@ export const MachineCatalogueWorkspace: React.FC<{ initialTab?: 'machines' | 'co
                   </div>
                 </div>
 
+                {m.reference_photo_url && (
+                  <img
+                    src={m.reference_photo_url}
+                    alt={`${m.name} reference plate`}
+                    className="w-full h-32 object-cover rounded border border-slate-700/80"
+                  />
+                )}
+
+                {(m.country_of_origin || m.serial_number || m.heater_rating_w || m.supply_voltage_v || m.supply_phase) && (
+                  <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                    {m.country_of_origin && (
+                      <span className="px-2 py-0.5 rounded bg-[#0B1220] border border-[#00C8E8]/40 text-[#00C8E8]">
+                        Origin: {m.country_of_origin}
+                      </span>
+                    )}
+                    {m.serial_number && (
+                      <span className="px-2 py-0.5 rounded bg-[#0B1220] border border-[#22C55E]/40 text-[#22C55E]">
+                        S/N: {m.serial_number}
+                      </span>
+                    )}
+                    {m.heater_rating_w && (
+                      <span className="px-2 py-0.5 rounded bg-[#0B1220] border border-[#F59E0B]/40 text-[#F59E0B]">
+                        {m.heater_rating_w} W
+                      </span>
+                    )}
+                    {m.supply_voltage_v && (
+                      <span className="px-2 py-0.5 rounded bg-[#0B1220] border border-[#F59E0B]/40 text-[#F59E0B]">
+                        {m.supply_voltage_v} VAC
+                      </span>
+                    )}
+                    {m.supply_phase && (
+                      <span className="px-2 py-0.5 rounded bg-[#0B1220] border border-slate-700 text-[#CBD5E1]">
+                        {m.supply_phase}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {(m.unavailable_specs_note || (!m.reference_photo_url && m.reference_photo_note)) && (
+                  <div className="text-[10px] text-[#94A3B8] bg-[#0B1220]/60 border border-slate-800 rounded px-2.5 py-1.5 space-y-0.5">
+                    {m.unavailable_specs_note && <div>Specs note: {m.unavailable_specs_note}</div>}
+                    {!m.reference_photo_url && m.reference_photo_note && (
+                      <div>Photo note: {m.reference_photo_note}</div>
+                    )}
+                  </div>
+                )}
+
                 {m.known_failure_modes && m.known_failure_modes.length > 0 && (
                   <div className="text-[11px] text-[#94A3B8]">
                     Failure Modes: <span className="text-[#CBD5E1]">{m.known_failure_modes.join(', ')}</span>
@@ -385,6 +455,16 @@ export const MachineCatalogueWorkspace: React.FC<{ initialTab?: 'machines' | 'co
                       accept=".glb,.gltf,.stl,.obj,.step,.stp,.iges,.igs"
                       className="hidden"
                       onChange={(e) => e.target.files?.[0] && handleCadUpload(m.machine_id, e.target.files[0])}
+                    />
+                  </label>
+
+                  <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#0B1220] border border-slate-700 text-[#CBD5E1] cursor-pointer hover:border-[#00C8E8]">
+                    <Camera className="w-3 h-3" /> {busyId === m.machine_id ? 'Uploading...' : 'Upload Plate Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => e.target.files?.[0] && handlePhotoUpload(m.machine_id, e.target.files[0])}
                     />
                   </label>
 

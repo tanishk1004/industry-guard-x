@@ -230,11 +230,13 @@ export const VRFactoryWorkspace: React.FC = () => {
 
     let frameId = 0;
     let alive = true;
-    const clock = new THREE.Clock();
+    let lastTimeMs = performance.now();
 
     const animate = () => {
       if (!alive) return;
-      const dt = Math.min(0.1, clock.getDelta());
+      const nowMs = performance.now();
+      const dt = Math.min(0.1, (nowMs - lastTimeMs) / 1000);
+      lastTimeMs = nowMs;
       for (const bm of builtModels) {
         for (const rp of bm.rotatingParts) {
           rp.rotation.x += dt * 1.4;
@@ -464,6 +466,28 @@ export const VRFactoryWorkspace: React.FC = () => {
           <ShieldCheck className="w-3.5 h-3.5" /> Read-Only Safe Inspection Zone
         </span>
       </div>
+
+      {focusedMachine && typeof focusedMachine.oil_level_pct === 'number' && focusedMachine.oil_level_pct <= 40 && (
+        <div className="bg-[#F59E0B]/15 border border-[#F59E0B]/70 rounded-lg px-3 py-2 text-xs text-[#F59E0B] flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold">
+            VR ALERT: LOW LUBRICATION DETECTED · {focusedMachine.machine_id} ({focusedMachine.name}) · Oil Level: {focusedMachine.oil_level_pct}%
+          </span>
+          <span className="font-mono text-[10px]">
+            {focusedMachine.simulation_flag ? 'SIMULATED' : 'CONNECTED_LIVE'} · Highlighting Sump & Hook Bay
+          </span>
+        </div>
+      )}
+
+      {focusedMachine?.active_injected_faults && focusedMachine.active_injected_faults.length > 0 && (
+        <div className="bg-[#EF4444]/15 border border-[#EF4444]/70 rounded-lg px-3 py-2 text-xs text-[#EF4444] flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold">
+            VR FAULT SYNC · {focusedMachine.machine_id}: {focusedMachine.active_injected_faults.map((f) => `${f.fault_type.replace(/_/g, ' ')} @ ${f.component_id}`).join(' · ')}
+          </span>
+          <span className="font-mono text-[10px]">
+            SIMULATED · T: {focusedMachine.temperature}°C · Vib: {focusedMachine.vibration} mm/s
+          </span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
         <div className="xl:col-span-9 relative h-[500px] bg-[#0B1220] border border-slate-800 rounded-lg overflow-hidden">

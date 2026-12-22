@@ -9,7 +9,7 @@ import { Eye, EyeOff, Layers, Maximize2, RotateCcw, Box as BoxIcon, ShieldAlert 
 import { MachineComponentRecord, MachineRecord, SpatialFaultVisualizationRecord } from '../../types/app';
 import { buildProceduralMachine, BuiltMachineScene } from './machineBuilders';
 
-export type TwinViewMode = 'normal' | 'xray' | 'exploded' | 'heatmap' | 'wireframe' | 'before_after';
+export type TwinViewMode = 'normal' | 'xray' | 'transparent' | 'exploded' | 'heatmap' | 'wireframe' | 'before_after';
 
 interface Machine3DViewerProps {
   machine: MachineRecord;
@@ -23,6 +23,7 @@ interface Machine3DViewerProps {
   onChangeExplodeFactor?: (v: number) => void;
   isolatedComponentId?: string | null;
   hiddenComponentIds?: Set<string>;
+  activeLayers?: Set<number>;
   showLabels?: boolean;
   highlightedOverrideIds?: string[];
   highlightedOverrideStatus?: 'observed' | 'predicted' | 'simulated_projection';
@@ -59,6 +60,7 @@ export const Machine3DViewer: React.FC<Machine3DViewerProps> = ({
   onChangeExplodeFactor,
   isolatedComponentId = null,
   hiddenComponentIds,
+  activeLayers,
   showLabels = true,
   highlightedOverrideIds,
   highlightedOverrideStatus,
@@ -81,6 +83,7 @@ export const Machine3DViewer: React.FC<Machine3DViewerProps> = ({
     explodeFactor,
     isolatedComponentId,
     hiddenComponentIds: hiddenComponentIds || new Set<string>(),
+    activeLayers,
     showLabels,
     cutawayEnabled,
     highlightedOverrideIds: highlightedOverrideIds || [],
@@ -95,6 +98,7 @@ export const Machine3DViewer: React.FC<Machine3DViewerProps> = ({
     explodeFactor,
     isolatedComponentId,
     hiddenComponentIds: hiddenComponentIds || new Set<string>(),
+    activeLayers,
     showLabels,
     cutawayEnabled,
     highlightedOverrideIds: highlightedOverrideIds || [],
@@ -224,7 +228,7 @@ export const Machine3DViewer: React.FC<Machine3DViewerProps> = ({
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.localClippingEnabled = true;
 
     container.innerHTML = '';
@@ -365,7 +369,8 @@ export const Machine3DViewer: React.FC<Machine3DViewerProps> = ({
     // Animation loop with software WebGL afterDraw pacing
     let frameId = 0;
     let alive = true;
-    const clock = new THREE.Clock();
+    const startTimeMs = performance.now();
+    let lastTimeMs = startTimeMs;
     let labelTick = 0;
 
     function afterDraw(cb: () => void) {
@@ -391,8 +396,10 @@ export const Machine3DViewer: React.FC<Machine3DViewerProps> = ({
 
     const tick = () => {
       if (!alive) return;
-      const delta = Math.min(0.1, clock.getDelta());
-      const elapsed = clock.getElapsedTime();
+      const nowMs = performance.now();
+      const delta = Math.min(0.1, (nowMs - lastTimeMs) / 1000);
+      lastTimeMs = nowMs;
+      const elapsed = (nowMs - startTimeMs) / 1000;
       const st = stateRef.current;
       const built = builtRef.current;
 
@@ -412,6 +419,8 @@ export const Machine3DViewer: React.FC<Machine3DViewerProps> = ({
         for (const obj of built.rotatingParts) {
           if (st.machine.machine_type === 'conveyor_system') {
             obj.rotation.z -= delta * rpmSpeed * 2.5;
+          } else if (obj.userData.mesh_identifier === 'sew_hook_assembly') {
+            obj.rotation.y += delta * rpmSpeed * 2.0;
           } else {
             obj.rotation.x += delta * rpmSpeed;
           }
@@ -434,8 +443,29 @@ export const Machine3DViewer: React.FC<Machine3DViewerProps> = ({
           const comp = st.components.find((c) => c.mesh_identifier === meshId);
           const compId = comp?.component_id || meshId;
 
-          // Isolation / Hide-show
-          const hidden = st.hiddenComponentIds.has(compId) || (st.isolatedComponentId !== null && st.isolatedComponentId !== compId);
+          // Isolation / Hide-show + 12-Layer filtering
+          const inferredLayer = (() => {
+            if (comp?.layer_number) return comp.layer_number;
+            const ct = (comp?.component_type || '').toLowerCase();
+            if (built.outerShellIds.has(meshId)) return 2;
+            if (ct.includes('motor')) return 5;
+            if (ct.includes('gear') || ct.includes('belt') || ct.includes('coup')) return 6;
+            if (ct.includes('hydraul') || ct.includes('pneum') || ct.includes('oil') || ct.includes('valve')) return 7;
+            if (ct.includes('bearing') || ct.includes('shaft') || ct.includes('rotor')) return 8;
+            if (ct.includes('elec') || ct.includes('control')) return 4;
+            if (ct.includes('enclos') || ct.includes('struct')) return 1;
+            return 3;
+          })();
+          const layerFaultActive =
+            st.activeLayers &&
+            st.activeLayers.has(12) &&
+            (comp?.health_status === 'critical' || comp?.health_status === 'warning' || vizByComp.get(compId)?.visualization_status === 'active');
+          const layerVisible = !st.activeLayers || st.activeLayers.has(inferredLayer) || Boolean(layerFaultActive);
+
+          const hidden =
+            st.hiddenComponentIds.has(compId) ||
+            (st.isolatedComponentId !== null && st.isolatedComponentId !== compId) ||
+            !layerVisible;
           grp.visible = !hidden;
 
           const isSelected = st.selectedComponentId === compId;
@@ -451,10 +481,10 @@ export const Machine3DViewer: React.FC<Machine3DViewerProps> = ({
             mat.wireframe = st.viewMode === 'wireframe';
             mat.clippingPlanes = st.cutawayEnabled && isOuter ? [clippingPlane] : [];
 
-            // X-ray transparency on outer housings
-            if (st.viewMode === 'xray' && isOuter) {
+            // X-ray or Transparent Casing opacity on outer housings
+            if ((st.viewMode === 'xray' || st.viewMode === 'transparent') && isOuter) {
               mat.transparent = true;
-              mat.opacity = 0.16;
+              mat.opacity = st.viewMode === 'transparent' ? 0.28 : 0.16;
               mat.depthWrite = false;
             } else {
               mat.transparent = false;
@@ -662,6 +692,7 @@ export const Machine3DViewer: React.FC<Machine3DViewerProps> = ({
                 {(
                   [
                     ['normal', 'Normal'],
+                    ['transparent', 'Transparent'],
                     ['xray', 'X-Ray'],
                     ['exploded', 'Exploded'],
                     ['heatmap', 'AI Heatmap'],
