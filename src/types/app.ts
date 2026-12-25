@@ -29,7 +29,35 @@ export type WorkspaceId =
   | 'access_management'
   | 'fault_studio'
   | 'phase2_ai'
-  | 'phase2_ops';
+  | 'phase2_ops'
+  | 'operations_hub'
+  | 'industry5_command'
+  | 'scada_plc'
+  | 'dt_simulator'
+  | 'cybersecurity'
+  | 'control_tower'
+  | 'ar_remote'
+  | 'energy_carbon'
+  | 'spare_parts'
+  | 'production_opt'
+  | 'compliance_safety'
+  | 'zero_manual'
+  | 'global_xr_catalog'
+  | 'supply_chain_risk'
+  | 'human_safety'
+  | 'factory_twin_3d'
+  | 'materials_lifecycle'
+  | 'disaster_sim'
+  | 'financial_intel'
+  | 'knowledge_graph_uni'
+  | 'universal_industries'
+  | 'universal_parts_3d'
+  | 'india_factory_3d'
+  | 'universal_transport_3d'
+  | 'sensor_fault_sim'
+  | 'universal_search'
+  | 'visual_library'
+  | 'enterprise_intelligence';
 
 export type Role = 'admin' | 'engineer' | 'operator' | 'viewer';
 export type DataOrigin = 'simulated' | 'uploaded_evidence' | 'dataset_sample' | 'live_telemetry';
@@ -81,6 +109,9 @@ export interface AuthUser {
   name: string;
   role: Role;
   extended_role?: 'super_admin' | 'admin' | 'industrial_engineer' | 'maintenance_engineer' | 'operator' | 'viewer';
+  access_tier?: 'admin_global' | 'factory_monitoring' | 'engineering' | 'general_user';
+  assigned_factory_ids?: string[];
+  account_verified?: boolean;
   auth_provider?: 'local' | 'gmail' | 'google_oauth';
   picture_url?: string;
 }
@@ -102,6 +133,9 @@ export interface FactoryRecord {
   location: string;
   sector: string;
   timezone: string;
+  company_name?: string;
+  approval_status?: 'approved' | 'pending' | 'rejected';
+  approved_by?: string;
 }
 
 export type SensorProtocol = 'SIMULATED' | 'MQTT' | 'OPC_UA' | 'MODBUS_TCP' | 'HTTP_API' | 'WEBSOCKET';
@@ -528,6 +562,15 @@ export interface InvestigationRecord {
   created_at: string;
 }
 
+export type IncidentWorkflowStage =
+  | 'DETECTED'
+  | 'INVESTIGATING'
+  | 'ASSIGNED'
+  | 'REPAIR IN PROGRESS'
+  | 'REPAIR COMPLETED'
+  | 'VERIFICATION'
+  | 'CLOSED';
+
 export interface IncidentRecord {
   incident_id: string;
   machine_id: string;
@@ -535,6 +578,16 @@ export interface IncidentRecord {
   title: string;
   severity: 'low' | 'moderate' | 'high' | 'critical';
   status: string;
+  workflow_stage?: IncidentWorkflowStage;
+  component_id?: string;
+  fault_category?: string;
+  recommended_action?: string;
+  root_cause?: string;
+  acknowledged_by?: string;
+  acknowledged_at?: string;
+  closed_at?: string;
+  verification_result?: string;
+  workflow_history?: Array<{ stage: string; actor: string; note: string; timestamp: string }>;
   detection_timestamp: string;
   modalities_involved: string[];
   investigation_id?: string;
@@ -847,4 +900,41 @@ export interface MachineTestReport {
   created_by: string;
   created_at: string;
 }
+
+export interface FleetVehicleRecord {
+  vehicle_id: string;
+  factory_id: string;
+  name: string;
+  vehicle_type: 'car' | 'bus' | 'truck' | 'heavy_duty' | 'forklift' | 'tractor' | 'excavator' | 'railway' | 'marine' | 'transport';
+  manufacturer: string;
+  model: string;
+  serial_or_vin: string;
+  status: 'HEALTHY' | 'NORMAL' | 'WARNING' | 'CRITICAL' | 'UNDER MAINTENANCE' | 'OFFLINE';
+  engine_temp_c: number;
+  engine_rpm: number;
+  fuel_level_pct: number;
+  battery_health_pct: number;
+  speed_kmh: number;
+  engine_load_pct: number;
+  tyre_pressure_psi: number;
+  brake_health_pct: number;
+  transmission_health_pct: number;
+  operating_hours: number;
+  dtc_codes: string[];
+  connection_mode: 'simulated' | 'telematics_live';
+  last_updated: string;
+}
+
+export interface AlertRuleRecord {
+  rule_id: string;
+  name: string;
+  metric: 'temperature' | 'vibration' | 'pressure' | 'current' | 'oil_level' | 'health_score' | 'offline';
+  threshold: number;
+  severity: 'warning' | 'critical' | 'emergency_shutdown';
+  channels: Array<'in_app' | 'sound' | 'browser_push' | 'voice'>;
+  enabled: boolean;
+  created_by: string;
+  created_at: string;
+}
+
 

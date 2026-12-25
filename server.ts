@@ -83,10 +83,114 @@ import {
   synthesizeSpeechWav,
   transcribeAudioBuffer,
 } from './server/services/voiceService.ts';
+import {
+  FAULT_PROFILES,
+  advanceOilPressureStage,
+  decideOilPressureApproval,
+  getBenchmarkAnalytics,
+  getEnterpriseOverview,
+  getGlobalMachineIntelligence,
+  getOilPressureWorkflow,
+  recordOilPressureRepair,
+  resetOilPressureWorkflow,
+  runLabSimulation,
+  runRulForecast,
+  verifyOilPressureRecovery,
+} from './server/services/enterpriseUpgradeEngine.ts';
 import { UNIVERSAL_COMPONENT_CATEGORIES, UNIVERSAL_MACHINE_TYPES } from './server/db/universalRegistry.ts';
 import { EXTENDED_SECTOR_MACHINE_TYPES, LAYER_DEFINITIONS } from './server/db/garmentMachines.ts';
 import { DiagnosticFaultScenario, runMachineSpecificDiagnosis } from './server/services/faultDiagnosisEngine.ts';
-import { Role, SensorProtocol, UniversalMachineType } from './server/types.ts';
+import {
+  buildIncidentsCsv,
+  buildIntegrationStatusMatrix,
+  buildTwelveSheetIncidentWorkbook,
+  computeDailyFactoryProductivity,
+  computeIncidentAnalytics,
+  deriveWorkflowStage,
+  ensureDefaultAlertRules,
+  ensureDefaultFleetVehicles,
+  INCIDENT_WORKFLOW_STAGES,
+  INDUSTRIAL_SECTORS_20,
+} from './server/services/operationsUpgradeEngine.ts';
+import {
+  buildEnergyCarbonExcelBuffer,
+  buildEnergyCarbonSnapshot,
+  buildGlobalControlTowerSnapshot,
+  buildIndustry5CommandSnapshot,
+  DT_FAILURE_SCENARIOS_15,
+  ensureDefaultOtSecurityIncidents,
+  ensureDefaultScadaDevices,
+  ensureDefaultScadaEvents,
+  ensureEnergyCarbonConfig,
+  REGIONAL_EMISSION_PRESETS,
+  runDigitalTwinFailureSimulation,
+} from './server/services/industry5Engine.ts';
+import {
+  buildComplianceExcelBuffer,
+  buildComplianceSnapshot,
+  buildProductionOptimizationSnapshot,
+  buildSparePartsSnapshot,
+  buildZeroManualSnapshot,
+  classifyComplianceDocumentText,
+  ensureDefaultComplianceRecords,
+  ensureDefaultSpareParts,
+  ensureZeroManualPolicy,
+  ensureZmTechnicians,
+  GLOBAL_XR_ASSETS,
+  runZeroManualDetectCycle,
+} from './server/services/finalFourEngine.ts';
+import {
+  buildDisasterSnapshot,
+  buildFactoryTwinSnapshot,
+  buildFinancialExcelBuffer,
+  buildFinancialSnapshot,
+  buildHumanSafetySnapshot,
+  buildMaterialsSnapshot,
+  buildSupplyChainRiskSnapshot,
+  buildUniversalKnowledgeGraph,
+  ensureDefaultFactoryTwinLayouts,
+  ensureDefaultFinancialEntries,
+  ensureDefaultSafetyIncidents,
+  ensureDefaultSuppliers,
+  ensureDefaultSupplyRisks,
+  ensureDefaultWorkforce,
+  queryKnowledgeGraphNaturalLanguage,
+  runDisasterSimulation,
+} from './server/services/advancedSevenEngine.ts';
+import {
+  FACTORY_CATEGORIES_INDIA,
+  getSensorFaultSnapshot,
+  INDIA_STATES_UT,
+  runUniversalFaultSimulation,
+  runUniversalSearch,
+  TEN_INSPECTION_LAYERS,
+  UNIVERSAL_INDUSTRIES,
+  UNIVERSAL_MACHINES_3D,
+  UNIVERSAL_VEHICLES,
+  verifySimulatedRepair,
+} from './server/services/universalEcosystemEngine.ts';
+import {
+  AlertRuleRecord,
+  AutomationLevel,
+  ComplianceRecord,
+  DisasterScenarioRunRecord,
+  FactoryTwinLayoutRecord,
+  FinancialEntryRecord,
+  FleetVehicleRecord,
+  IncidentWorkflowStage,
+  OtSecurityIncidentRecord,
+  ProductionScheduleRecord,
+  PurchaseRequestRecord,
+  RemoteExpertSessionRecord,
+  Role,
+  SafetyIncidentRecord,
+  ScadaDeviceRecord,
+  SensorProtocol,
+  SparePartRecord,
+  SupplierProfileRecord,
+  UniversalMachineType,
+  WorkforceMemberRecord,
+} from './server/types.ts';
 
 const PORT = 3000;
 
@@ -389,7 +493,7 @@ async function startServer() {
   });
 
   app.post('/api/auth/gmail-login', (req, res) => {
-    const { email, name } = req.body as { email?: string; name?: string };
+    const { email, name, login_portal } = req.body as { email?: string; name?: string; login_portal?: string };
     const normalizedEmail = String(email || '').trim().toLowerCase();
     if (!normalizedEmail || !/^[a-z0-9._%+-]+@(gmail|googlemail)\.com$/i.test(normalizedEmail)) {
       res.status(400).json({
@@ -398,6 +502,14 @@ async function startServer() {
       return;
     }
 
+    // Strict non-privileged portal mapping (users can NEVER self-assign admin via Gmail login)
+    const portalMap: Record<string, { role: Role; ext: 'operator' | 'industrial_engineer' | 'viewer'; tier: 'factory_monitoring' | 'engineering' | 'general_user' }> = {
+      factory_monitor: { role: 'operator', ext: 'operator', tier: 'factory_monitoring' },
+      engineering_manufacturer: { role: 'engineer', ext: 'industrial_engineer', tier: 'engineering' },
+      general_user: { role: 'viewer', ext: 'viewer', tier: 'general_user' },
+    };
+    const chosen = portalMap[String(login_portal || 'engineering_manufacturer')] || portalMap.engineering_manufacturer;
+
     let user = db.state.users.find((u) => u.email === normalizedEmail);
     const now = new Date().toISOString();
     if (!user) {
@@ -405,8 +517,10 @@ async function startServer() {
         user_id: `USR-GM-${Date.now().toString(36).toUpperCase()}`,
         email: normalizedEmail,
         name: (name || normalizedEmail.split('@')[0]).trim(),
-        role: 'engineer',
-        extended_role: 'industrial_engineer',
+        role: chosen.role,
+        extended_role: chosen.ext,
+        access_tier: chosen.tier,
+        account_verified: true,
         auth_provider: 'gmail',
         password_hash: hashPassword(crypto.randomBytes(24).toString('hex')),
         created_at: now,
@@ -419,11 +533,16 @@ async function startServer() {
         action: 'GMAIL_REGISTER_LOGIN',
         resource_type: 'user',
         resource_id: user.user_id,
-        details: 'New @gmail.com reliability engineer account provisioned & authenticated.',
+        details: `New @gmail.com account provisioned via ${chosen.tier} portal.`,
       });
     } else {
       user.auth_provider = 'gmail';
-      if (!user.extended_role) user.extended_role = user.role === 'admin' ? 'admin' : 'industrial_engineer';
+      // Never downgrade an existing admin or escalate a non-admin to admin
+      if (user.role !== 'admin') {
+        user.role = chosen.role;
+        user.extended_role = chosen.ext;
+        user.access_tier = chosen.tier;
+      }
       if (name && name.trim()) user.name = name.trim();
       user.last_login_at = now;
       db.appendAudit({
@@ -432,7 +551,7 @@ async function startServer() {
         action: 'GMAIL_LOGIN',
         resource_type: 'user',
         resource_id: user.user_id,
-        details: 'Gmail user authenticated.',
+        details: `Gmail user authenticated (${user.access_tier || user.role}).`,
       });
     }
 
@@ -446,6 +565,7 @@ async function startServer() {
         name: user.name,
         role: user.role,
         extended_role: user.extended_role,
+        access_tier: user.access_tier,
         auth_provider: user.auth_provider,
       },
     });
@@ -1825,11 +1945,13 @@ async function startServer() {
 
   app.post('/api/voice/ask', async (req, res) => {
     try {
-      const { transcript, machine_id, voice_name, speak } = req.body as {
+      const { transcript, machine_id, voice_name, speak, workspace, lang } = req.body as {
         transcript?: string;
         machine_id?: string;
         voice_name?: GeminiVoiceName;
         speak?: boolean;
+        workspace?: string;
+        lang?: string;
       };
       if (!transcript || !transcript.trim()) {
         res.status(400).json({ error: 'Spoken transcript or question is required.' });
@@ -1840,6 +1962,8 @@ async function startServer() {
         machineId: machine_id,
         voiceName: voice_name,
         speak,
+        workspace: workspace ? String(workspace).slice(0, 64) : undefined,
+        lang: lang ? String(lang).slice(0, 16) : undefined,
       });
       res.json(reply);
     } catch (err) {
@@ -3164,6 +3288,1603 @@ async function startServer() {
         history: db.state.maintenance_history,
       })
     );
+  });
+
+  // =========================================================================
+  // MASTER UPGRADE: ADDITIVE OPERATIONS, FLEET, WORKFLOW, 12-SHEET EXCEL & RBAC
+  // =========================================================================
+  app.get('/api/upgrade/sectors', (_req, res) => {
+    res.json({ sectors: INDUSTRIAL_SECTORS_20, total_sectors: INDUSTRIAL_SECTORS_20.length });
+  });
+
+  app.get('/api/upgrade/productivity', (req, res) => {
+    const factoryId = typeof req.query.factory_id === 'string' ? req.query.factory_id : undefined;
+    res.json(computeDailyFactoryProductivity(factoryId));
+  });
+
+  app.get('/api/upgrade/fleet', (req, res) => {
+    const factoryId = typeof req.query.factory_id === 'string' ? req.query.factory_id : undefined;
+    const all = ensureDefaultFleetVehicles();
+    const vehicles = !factoryId || factoryId === 'ALL' ? all : all.filter((v) => v.factory_id === factoryId);
+    res.json({ vehicles, total: vehicles.length, note: 'Vehicles show clearly labelled simulated telematics until a live CAN-Bus / OBD-II / fleet API is connected.' });
+  });
+
+  app.post('/api/upgrade/fleet', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    const body = req.body || {};
+    const name = String(body.name || '').trim().slice(0, 100);
+    const manufacturer = String(body.manufacturer || '').trim().slice(0, 60);
+    const model = String(body.model || '').trim().slice(0, 60);
+    const factoryId = String(body.factory_id || db.state.factories[0]?.factory_id || 'FAC-01').slice(0, 24);
+    if (!name || !manufacturer || !model) {
+      res.status(400).json({ error: 'name, manufacturer, and model are required.' });
+      return;
+    }
+    const allowedTypes: FleetVehicleRecord['vehicle_type'][] = [
+      'car', 'bus', 'truck', 'heavy_duty', 'forklift', 'tractor', 'excavator', 'railway', 'marine', 'transport',
+    ];
+    const vType = allowedTypes.includes(body.vehicle_type) ? body.vehicle_type : 'transport';
+    const vehicles = ensureDefaultFleetVehicles();
+    const vehicle: FleetVehicleRecord = {
+      vehicle_id: `FLT-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+      factory_id: factoryId,
+      name,
+      vehicle_type: vType,
+      manufacturer,
+      model,
+      serial_or_vin: String(body.serial_or_vin || `VIN-${Date.now().toString(36).toUpperCase()}`).slice(0, 40),
+      status: 'NORMAL',
+      engine_temp_c: Number(body.engine_temp_c ?? 82),
+      engine_rpm: Number(body.engine_rpm ?? 1200),
+      fuel_level_pct: Math.max(0, Math.min(100, Number(body.fuel_level_pct ?? 80))),
+      battery_health_pct: Math.max(0, Math.min(100, Number(body.battery_health_pct ?? 95))),
+      speed_kmh: Math.max(0, Number(body.speed_kmh ?? 0)),
+      engine_load_pct: Math.max(0, Math.min(100, Number(body.engine_load_pct ?? 35))),
+      tyre_pressure_psi: Math.max(0, Number(body.tyre_pressure_psi ?? 36)),
+      brake_health_pct: Math.max(0, Math.min(100, Number(body.brake_health_pct ?? 95))),
+      transmission_health_pct: Math.max(0, Math.min(100, Number(body.transmission_health_pct ?? 95))),
+      operating_hours: Math.max(0, Number(body.operating_hours ?? 0)),
+      dtc_codes: [],
+      connection_mode: 'simulated',
+      last_updated: new Date().toISOString(),
+    };
+    vehicles.unshift(vehicle);
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'REGISTER_FLEET_VEHICLE',
+      resource_type: 'fleet_vehicle',
+      resource_id: vehicle.vehicle_id,
+      details: `Registered ${vehicle.vehicle_type} ${vehicle.name} (${vehicle.manufacturer} ${vehicle.model})`,
+    });
+    db.persist();
+    res.status(201).json({ vehicle });
+  });
+
+  app.get('/api/upgrade/integrations', (_req, res) => {
+    res.json(buildIntegrationStatusMatrix());
+  });
+
+  app.get('/api/upgrade/incident-analytics', (_req, res) => {
+    res.json(computeIncidentAnalytics());
+  });
+
+  app.post('/api/incidents/:id/workflow', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    const inc = db.state.incidents.find((i) => i.incident_id === req.params.id);
+    if (!inc) {
+      res.status(404).json({ error: 'Incident not found' });
+      return;
+    }
+    const stage = String(req.body?.stage || '').trim() as IncidentWorkflowStage;
+    if (!INCIDENT_WORKFLOW_STAGES.includes(stage)) {
+      res.status(400).json({ error: `Invalid workflow stage. Allowed: ${INCIDENT_WORKFLOW_STAGES.join(', ')}` });
+      return;
+    }
+    const note = String(req.body?.note || `Moved to ${stage}`).trim().slice(0, 300);
+    const now = new Date().toISOString();
+    inc.workflow_stage = stage;
+    inc.updated_at = now;
+    if (stage === 'CLOSED') {
+      inc.status = 'resolved';
+      inc.closed_at = now;
+      inc.verification_result = String(req.body?.verification_result || 'Engineer verified normal sensor operation post-repair.');
+    } else if (stage === 'REPAIR IN PROGRESS' || stage === 'REPAIR COMPLETED') {
+      inc.status = 'maintenance_scheduled';
+    } else if (stage === 'ASSIGNED') {
+      inc.status = 'awaiting_approval';
+      if (req.body?.assigned_to) inc.assigned_to = String(req.body.assigned_to).slice(0, 80);
+    } else if (stage === 'INVESTIGATING') {
+      inc.status = 'investigating';
+    }
+    if (!inc.workflow_history) inc.workflow_history = [];
+    inc.workflow_history.unshift({ stage, actor: req.user!.email, note, timestamp: now });
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'INCIDENT_WORKFLOW_STAGE',
+      resource_type: 'incident',
+      resource_id: inc.incident_id,
+      details: `${stage}: ${note}`,
+    });
+    db.persist();
+    broadcastWs('incident:updated', { incident: inc });
+    res.json({ incident: inc, workflow_stage: deriveWorkflowStage(inc) });
+  });
+
+  app.post('/api/incidents/:id/acknowledge', requireAuth, (req: AuthenticatedRequest, res) => {
+    const inc = db.state.incidents.find((i) => i.incident_id === req.params.id);
+    if (!inc) {
+      res.status(404).json({ error: 'Incident not found' });
+      return;
+    }
+    const now = new Date().toISOString();
+    inc.acknowledged_by = req.user!.email;
+    inc.acknowledged_at = now;
+    inc.updated_at = now;
+    if (!inc.workflow_history) inc.workflow_history = [];
+    inc.workflow_history.unshift({ stage: deriveWorkflowStage(inc), actor: req.user!.email, note: 'Alert acknowledged', timestamp: now });
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'ACKNOWLEDGE_INCIDENT_ALERT',
+      resource_type: 'incident',
+      resource_id: inc.incident_id,
+      details: 'Emergency fault alert acknowledged by user.',
+    });
+    db.persist();
+    broadcastWs('incident:updated', { incident: inc });
+    res.json({ incident: inc });
+  });
+
+  app.post('/api/upgrade/factories', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const name = String(req.body?.name || '').trim().slice(0, 100);
+    const location = String(req.body?.location || '').trim().slice(0, 100);
+    const sector = String(req.body?.sector || 'Manufacturing').trim().slice(0, 60);
+    const companyName = String(req.body?.company_name || name).trim().slice(0, 100);
+    if (!name || !location) {
+      res.status(400).json({ error: 'name and location are required.' });
+      return;
+    }
+    const idNum = db.state.factories.length + 1;
+    const factory = {
+      factory_id: `FAC-${String(idNum).padStart(2, '0')}`,
+      name,
+      location,
+      sector,
+      timezone: String(req.body?.timezone || 'UTC').slice(0, 40),
+      company_name: companyName,
+      approval_status: 'pending' as const,
+      created_at: new Date().toISOString(),
+    };
+    db.state.factories.push(factory);
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'REGISTER_FACTORY',
+      resource_type: 'factory',
+      resource_id: factory.factory_id,
+      details: `Registered factory ${factory.name} (${factory.sector})`,
+    });
+    db.persist();
+    res.status(201).json({ factory });
+  });
+
+  app.patch('/api/upgrade/factories/:id/approve', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const factory = db.state.factories.find((f) => f.factory_id === req.params.id);
+    if (!factory) {
+      res.status(404).json({ error: 'Factory not found.' });
+      return;
+    }
+    const decision = req.body?.status === 'rejected' ? 'rejected' : 'approved';
+    factory.approval_status = decision;
+    factory.approved_by = req.user!.email;
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'APPROVE_FACTORY',
+      resource_type: 'factory',
+      resource_id: factory.factory_id,
+      details: `Factory approval set to ${decision}`,
+    });
+    db.persist();
+    res.json({ factory });
+  });
+
+  app.patch('/api/users/:id/access', requireAuth, requireRole(['admin']), (req: AuthenticatedRequest, res) => {
+    const user = db.state.users.find((u) => u.user_id === req.params.id);
+    if (!user) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+    const tier = String(req.body?.access_tier || 'general_user') as 'admin_global' | 'factory_monitoring' | 'engineering' | 'general_user';
+    const validTiers = ['admin_global', 'factory_monitoring', 'engineering', 'general_user'];
+    if (!validTiers.includes(tier)) {
+      res.status(400).json({ error: `Invalid access_tier. Allowed: ${validTiers.join(', ')}` });
+      return;
+    }
+    user.access_tier = tier;
+    user.role = tier === 'admin_global' ? 'admin' : tier === 'engineering' ? 'engineer' : tier === 'factory_monitoring' ? 'operator' : 'viewer';
+    user.account_verified = Boolean(req.body?.account_verified ?? true);
+    if (Array.isArray(req.body?.assigned_factory_ids)) {
+      user.assigned_factory_ids = req.body.assigned_factory_ids.map((id: unknown) => String(id).slice(0, 24)).slice(0, 20);
+    }
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'UPDATE_USER_ACCESS_TIER',
+      resource_type: 'user',
+      resource_id: user.user_id,
+      details: `Assigned tier=${tier}, role=${user.role}`,
+    });
+    db.persist();
+    res.json({ user: { user_id: user.user_id, email: user.email, name: user.name, role: user.role, access_tier: user.access_tier, assigned_factory_ids: user.assigned_factory_ids, account_verified: user.account_verified } });
+  });
+
+  app.get('/api/upgrade/alert-rules', (_req, res) => {
+    res.json({ rules: ensureDefaultAlertRules() });
+  });
+
+  app.post('/api/upgrade/alert-rules', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const name = String(req.body?.name || '').trim().slice(0, 80);
+    const metric = String(req.body?.metric || 'temperature') as AlertRuleRecord['metric'];
+    const allowedMetrics: AlertRuleRecord['metric'][] = ['temperature', 'vibration', 'pressure', 'current', 'oil_level', 'health_score', 'offline'];
+    const threshold = Number(req.body?.threshold ?? 85);
+    const severity = String(req.body?.severity || 'warning') as AlertRuleRecord['severity'];
+    if (!name || !allowedMetrics.includes(metric) || !Number.isFinite(threshold)) {
+      res.status(400).json({ error: 'Valid name, metric, and numeric threshold are required.' });
+      return;
+    }
+    const rules = ensureDefaultAlertRules();
+    const rule: AlertRuleRecord = {
+      rule_id: `ALR-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+      name,
+      metric,
+      threshold,
+      severity: ['warning', 'critical', 'emergency_shutdown'].includes(severity) ? severity : 'warning',
+      channels: Array.isArray(req.body?.channels) ? req.body.channels : ['in_app', 'sound'],
+      enabled: true,
+      created_by: req.user!.email,
+      created_at: new Date().toISOString(),
+    };
+    rules.unshift(rule);
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'CREATE_ALERT_RULE',
+      resource_type: 'alert_rule',
+      resource_id: rule.rule_id,
+      details: `${rule.name} (${rule.metric} threshold ${rule.threshold}, ${rule.severity})`,
+    });
+    db.persist();
+    res.status(201).json({ rule });
+  });
+
+  app.get('/api/export/excel-12-sheets', async (req, res) => {
+    try {
+      const buf = await buildTwelveSheetIncidentWorkbook({
+        factory_id: typeof req.query.factory_id === 'string' ? req.query.factory_id : undefined,
+        machine_id: typeof req.query.machine_id === 'string' ? req.query.machine_id : undefined,
+        severity: typeof req.query.severity === 'string' ? req.query.severity : undefined,
+        from: typeof req.query.from === 'string' ? req.query.from : undefined,
+        to: typeof req.query.to === 'string' ? req.query.to : undefined,
+      });
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="industrial_guard_x_12_sheet_report_${new Date().toISOString().slice(0, 10)}.xlsx"`
+      );
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to build 12-sheet Excel workbook.' });
+    }
+  });
+
+  app.get('/api/export/incidents-csv', (req, res) => {
+    const csv = buildIncidentsCsv({
+      factory_id: typeof req.query.factory_id === 'string' ? req.query.factory_id : undefined,
+      machine_id: typeof req.query.machine_id === 'string' ? req.query.machine_id : undefined,
+      severity: typeof req.query.severity === 'string' ? req.query.severity : undefined,
+      from: typeof req.query.from === 'string' ? req.query.from : undefined,
+      to: typeof req.query.to === 'string' ? req.query.to : undefined,
+    });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="industrial_guard_x_incidents_${new Date().toISOString().slice(0, 10)}.csv"`
+    );
+    res.send(csv);
+  });
+
+  // =========================================================================
+  // INDUSTRY 5.0 GLOBAL INTELLIGENCE EXPANSION (6 INDEPENDENT ADDITIVE MODULES)
+  // =========================================================================
+  app.get('/api/industry5/command', (_req, res) => {
+    res.json(buildIndustry5CommandSnapshot());
+  });
+
+  // Module 1: SCADA, PLC & OT Integration Intelligence
+  app.get('/api/industry5/scada', (_req, res) => {
+    res.json({
+      devices: ensureDefaultScadaDevices(),
+      events: ensureDefaultScadaEvents().slice(0, 50),
+      security_policy: 'read_only_default_with_safety_interlock',
+    });
+  });
+
+  app.post('/api/industry5/scada/devices', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const body = req.body || {};
+    const name = String(body.name || '').trim().slice(0, 100);
+    const manufacturer = String(body.manufacturer || '').trim().slice(0, 60);
+    if (!name || !manufacturer) {
+      res.status(400).json({ error: 'name and manufacturer are required.' });
+      return;
+    }
+    const allowedTypes: ScadaDeviceRecord['device_type'][] = ['SCADA_SERVER', 'PLC', 'OPC_UA_SERVER', 'MQTT_BROKER', 'MODBUS_GATEWAY', 'IIOT_GATEWAY'];
+    const allowedProtos: ScadaDeviceRecord['protocol'][] = ['OPC_UA', 'MQTT', 'MODBUS_TCP', 'REST_API', 'WEBSOCKET', 'MANUFACTURER_API'];
+    const now = new Date().toISOString();
+    const dev: ScadaDeviceRecord = {
+      device_id: `OT-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+      factory_id: String(body.factory_id || db.state.factories[0]?.factory_id || 'FAC-01').slice(0, 24),
+      machine_id: body.machine_id ? String(body.machine_id).slice(0, 24) : undefined,
+      name,
+      device_type: allowedTypes.includes(body.device_type) ? body.device_type : 'PLC',
+      manufacturer,
+      protocol: allowedProtos.includes(body.protocol) ? body.protocol : 'OPC_UA',
+      endpoint_label: String(body.endpoint_label || '[internal-gateway-vlan]').slice(0, 120),
+      status: 'simulated_active',
+      mode: 'read_only',
+      latency_ms: 20,
+      packet_loss_pct: 0,
+      firmware_version: String(body.firmware_version || 'Unknown').slice(0, 32),
+      last_heartbeat: now,
+      registered_by: req.user!.email,
+      created_at: now,
+    };
+    ensureDefaultScadaDevices().unshift(dev);
+    ensureDefaultScadaEvents().unshift({
+      event_id: `SCE-${Date.now().toString(36).toUpperCase()}`,
+      device_id: dev.device_id,
+      factory_id: dev.factory_id,
+      machine_id: dev.machine_id,
+      event_type: 'telemetry',
+      severity: 'info',
+      message: `Registered ${dev.device_type} (${dev.protocol}) in safe read-only mode.`,
+      timestamp: now,
+    });
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'REGISTER_SCADA_DEVICE',
+      resource_type: 'scada_device',
+      resource_id: dev.device_id,
+      details: `${dev.name} (${dev.protocol}, read-only)`,
+    });
+    db.persist();
+    broadcastWs('machine:updated', { device_id: dev.device_id });
+    res.status(201).json({ device: dev });
+  });
+
+  app.post('/api/industry5/scada/control-request', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const { device_id, command, interlock_confirmed } = req.body as { device_id?: string; command?: string; interlock_confirmed?: boolean };
+    if (!interlock_confirmed) {
+      res.status(400).json({ error: 'Industrial safety interlock confirmation is mandatory before logging any control request.' });
+      return;
+    }
+    const dev = ensureDefaultScadaDevices().find((d) => d.device_id === device_id);
+    if (!dev) {
+      res.status(404).json({ error: 'SCADA/PLC device not found.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const evt = {
+      event_id: `SCE-${Date.now().toString(36).toUpperCase()}`,
+      device_id: dev.device_id,
+      factory_id: dev.factory_id,
+      machine_id: dev.machine_id,
+      event_type: 'control_request' as const,
+      severity: 'warning' as const,
+      message: `Interlock-confirmed control request logged (NOT executed on live PLC): ${String(command || 'inspect').slice(0, 100)}`,
+      timestamp: now,
+    };
+    ensureDefaultScadaEvents().unshift(evt);
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'SCADA_CONTROL_REQUEST_LOGGED',
+      resource_type: 'scada_device',
+      resource_id: dev.device_id,
+      details: evt.message,
+    });
+    db.persist();
+    res.json({ logged: true, executed_on_hardware: false, event: evt });
+  });
+
+  // Module 2: AI-Powered Machine Failure Digital Twin Simulator
+  app.get('/api/industry5/dt-simulator', (_req, res) => {
+    res.json({
+      scenarios: DT_FAILURE_SCENARIOS_15,
+      history: (db.state.dt_sim_runs || []).slice(0, 30),
+    });
+  });
+
+  app.post('/api/industry5/dt-simulator/run', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    try {
+      const b = req.body || {};
+      const run = runDigitalTwinFailureSimulation({
+        machineId: String(b.machine_id || 'M001'),
+        componentId: String(b.component_id || 'GENERAL-ASSEMBLY'),
+        scenarioId: String(b.scenario_id || 'bearing_degradation'),
+        severityPct: Number(b.severity_pct ?? 65),
+        loadPct: Number(b.load_pct ?? 85),
+        ambientTempC: Number(b.ambient_temp_c ?? 32),
+        durationHours: Number(b.duration_hours ?? 48),
+        createdBy: req.user!.email,
+      });
+      db.appendAudit({
+        user_id: req.user!.user_id,
+        user_email: req.user!.email,
+        action: 'RUN_DT_FAILURE_SIM',
+        resource_type: 'dt_sim_run',
+        resource_id: run.sim_id,
+        details: `${run.machine_id} · ${run.scenario_label} (${run.parameters.severity_pct}%)`,
+      });
+      db.persist();
+      res.status(201).json({ run });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Simulation failed.' });
+    }
+  });
+
+  // Module 3: Industrial Cybersecurity & OT Security Intelligence
+  app.get('/api/industry5/cybersecurity', (_req, res) => {
+    const incidents = ensureDefaultOtSecurityIncidents();
+    const authEvents = db.state.audit_logs
+      .filter((a) => /LOGIN|AUTH|ROLE|ACCESS|BLOCKED|SCADA/i.test(a.action))
+      .slice(0, 30);
+    const openCount = incidents.filter((i) => i.status === 'detected' || i.status === 'investigating').length;
+    res.json({
+      overall_security_score: Math.max(55, 96 - openCount * 8),
+      connected_ot_devices: ensureDefaultScadaDevices().length,
+      incidents,
+      auth_and_access_events: authEvents,
+      posture: [
+        { label: 'RBAC & Server-Side Auth', status: 'active' },
+        { label: 'Session Signing & Token Revocation', status: 'active' },
+        { label: 'Immutable Audit Trail', status: `${db.state.audit_logs.length} records` },
+        { label: 'Tenant Factory Isolation', status: 'active' },
+        { label: 'External Intrusive Scanning', status: 'disabled_safe' },
+      ],
+    });
+  });
+
+  app.post('/api/industry5/cybersecurity/incidents/:id/status', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const inc = ensureDefaultOtSecurityIncidents().find((i) => i.sec_id === req.params.id);
+    if (!inc) {
+      res.status(404).json({ error: 'Security incident not found.' });
+      return;
+    }
+    const nextStatus = String(req.body?.status || 'investigating') as OtSecurityIncidentRecord['status'];
+    if (!['detected', 'investigating', 'contained', 'resolved'].includes(nextStatus)) {
+      res.status(400).json({ error: 'Invalid status.' });
+      return;
+    }
+    inc.status = nextStatus;
+    inc.investigated_by = req.user!.email;
+    inc.updated_at = new Date().toISOString();
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'OT_SECURITY_STATUS_UPDATE',
+      resource_type: 'ot_security_incident',
+      resource_id: inc.sec_id,
+      details: `Status set to ${nextStatus}`,
+    });
+    db.persist();
+    res.json({ incident: inc });
+  });
+
+  // Module 4: Global Factory Control Tower
+  app.get('/api/industry5/control-tower', (req: AuthenticatedRequest, res) => {
+    const userRec = req.user ? db.state.users.find((u) => u.user_id === req.user!.user_id) : undefined;
+    res.json(buildGlobalControlTowerSnapshot(req.user?.role, userRec?.assigned_factory_ids));
+  });
+
+  // Module 5: AR Remote Expert Assistance & Collaborative Maintenance
+  app.get('/api/industry5/remote-expert', (_req, res) => {
+    res.json({ sessions: (db.state.remote_expert_sessions || []).slice(0, 30) });
+  });
+
+  app.post('/api/industry5/remote-expert/sessions', requireAuth, (req: AuthenticatedRequest, res) => {
+    const body = req.body || {};
+    const machineId = String(body.machine_id || 'M001');
+    const machine = db.getMachine(machineId);
+    const now = new Date().toISOString();
+    const session: RemoteExpertSessionRecord = {
+      session_id: `REX-${Date.now().toString(36).toUpperCase()}`,
+      factory_id: machine?.factory_id || 'FAC-01',
+      machine_id: machineId,
+      incident_id: body.incident_id ? String(body.incident_id).slice(0, 32) : undefined,
+      title: String(body.title || `Remote Expert Inspection · ${machineId}`).slice(0, 120),
+      status: 'active',
+      recording_consent: Boolean(body.recording_consent),
+      participants: [{ email: req.user!.email, name: req.user!.name, role: req.user!.role, joined_at: now }],
+      annotations: [],
+      notes: [],
+      created_by: req.user!.email,
+      created_at: now,
+    };
+    if (!db.state.remote_expert_sessions) db.state.remote_expert_sessions = [];
+    db.state.remote_expert_sessions.unshift(session);
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'CREATE_REMOTE_EXPERT_SESSION',
+      resource_type: 'remote_expert_session',
+      resource_id: session.session_id,
+      details: `${session.title} (recording consent: ${session.recording_consent})`,
+    });
+    db.persist();
+    res.status(201).json({ session });
+  });
+
+  app.post('/api/industry5/remote-expert/sessions/:id/annotate', requireAuth, (req: AuthenticatedRequest, res) => {
+    const session = (db.state.remote_expert_sessions || []).find((s) => s.session_id === req.params.id);
+    if (!session) {
+      res.status(404).json({ error: 'Session not found.' });
+      return;
+    }
+    const label = String(req.body?.label || 'Inspect Area').trim().slice(0, 80);
+    const sev = ['info', 'warning', 'critical'].includes(req.body?.severity) ? req.body.severity : 'warning';
+    const ann = {
+      annotation_id: `ANN-${Date.now().toString(36).toUpperCase()}`,
+      x_pct: Math.max(0, Math.min(100, Number(req.body?.x_pct ?? 50))),
+      y_pct: Math.max(0, Math.min(100, Number(req.body?.y_pct ?? 50))),
+      label,
+      severity: sev as 'info' | 'warning' | 'critical',
+      author: req.user!.name,
+      created_at: new Date().toISOString(),
+    };
+    session.annotations.push(ann);
+    db.persist();
+    res.status(201).json({ annotation: ann, session });
+  });
+
+  app.post('/api/industry5/remote-expert/sessions/:id/note', requireAuth, (req: AuthenticatedRequest, res) => {
+    const session = (db.state.remote_expert_sessions || []).find((s) => s.session_id === req.params.id);
+    if (!session) {
+      res.status(404).json({ error: 'Session not found.' });
+      return;
+    }
+    const text = String(req.body?.text || '').trim().slice(0, 500);
+    if (!text) {
+      res.status(400).json({ error: 'Note text is required.' });
+      return;
+    }
+    session.notes.push({ note_id: `RN-${Date.now().toString(36)}`, author: req.user!.name, text, created_at: new Date().toISOString() });
+    db.persist();
+    res.json({ session });
+  });
+
+  // Module 6: Energy Intelligence, Sustainability & Carbon Optimisation
+  app.get('/api/industry5/energy', (req, res) => {
+    const factoryId = typeof req.query.factory_id === 'string' ? req.query.factory_id : undefined;
+    res.json(buildEnergyCarbonSnapshot(factoryId));
+  });
+
+  app.post('/api/industry5/energy/config', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const cfg = ensureEnergyCarbonConfig();
+    const factor = Number(req.body?.emission_factor_kg_per_kwh);
+    const renew = Number(req.body?.renewable_share_pct);
+    if (Number.isFinite(factor) && factor >= 0 && factor <= 2.5) {
+      cfg.emission_factor_kg_per_kwh = factor;
+    }
+    if (Number.isFinite(renew) && renew >= 0 && renew <= 100) {
+      cfg.renewable_share_pct = renew;
+    }
+    if (typeof req.body?.region_label === 'string' && req.body.region_label.trim()) {
+      cfg.region_label = req.body.region_label.trim().slice(0, 80);
+    }
+    const matchedPreset = REGIONAL_EMISSION_PRESETS.find((p) => p.label === cfg.region_label);
+    if (matchedPreset) cfg.source_note = matchedPreset.source;
+    cfg.updated_by = req.user!.email;
+    cfg.updated_at = new Date().toISOString();
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'UPDATE_ENERGY_CARBON_CONFIG',
+      resource_type: 'energy_config',
+      resource_id: 'GLOBAL',
+      details: `${cfg.region_label} · ${cfg.emission_factor_kg_per_kwh} kg/kWh · ${cfg.renewable_share_pct}% renewable`,
+    });
+    db.persist();
+    res.json(buildEnergyCarbonSnapshot('ALL'));
+  });
+
+  app.get('/api/export/energy-carbon-excel', async (req, res) => {
+    try {
+      const factoryId = typeof req.query.factory_id === 'string' ? req.query.factory_id : undefined;
+      const buf = await buildEnergyCarbonExcelBuffer(factoryId);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="industrial_guard_x_energy_carbon_${new Date().toISOString().slice(0, 10)}.xlsx"`
+      );
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Energy Excel export failed.' });
+    }
+  });
+
+  // =========================================================================
+  // FINAL FOUR MODULES (MODULES 7, 8, 9, 10) + GLOBAL TRANSPORT & SPARES XR
+  // =========================================================================
+
+  // Global Transport (Air, Water, Road) & Spare Parts 3D AR/VR Registry
+  app.get('/api/xr/global-assets', (req, res) => {
+    const mode = typeof req.query.mode === 'string' ? req.query.mode : 'ALL';
+    const category = typeof req.query.category === 'string' ? req.query.category : 'ALL';
+    const assets = GLOBAL_XR_ASSETS.filter(
+      (a) => (mode === 'ALL' || a.mode === mode) && (category === 'ALL' || a.category === category)
+    );
+    res.json({ assets, modes: ['road', 'air', 'water', 'industrial'], categories: ['vehicle', 'spare_part'] });
+  });
+
+  // Module 7: AI Spare Parts & Supply Chain Control
+  app.get('/api/final4/spare-parts', (_req, res) => {
+    res.json(buildSparePartsSnapshot());
+  });
+
+  app.post('/api/final4/spare-parts', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    const b = req.body || {};
+    const name = String(b.name || '').trim().slice(0, 100);
+    const partNumber = String(b.part_number || '').trim().slice(0, 40);
+    if (!name || !partNumber) {
+      res.status(400).json({ error: 'part_number and name are required.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const part: SparePartRecord = {
+      part_id: `SP-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+      part_number: partNumber,
+      name,
+      category: String(b.category || 'Mechanical').slice(0, 40),
+      sector: ['road', 'air', 'water', 'industrial'].includes(b.sector) ? b.sector : 'industrial',
+      compatible_asset_types: Array.isArray(b.compatible_asset_types) ? b.compatible_asset_types.map(String).slice(0, 10) : [],
+      compatible_machine_ids: b.machine_id ? [String(b.machine_id)] : [],
+      manufacturer: String(b.manufacturer || 'Manual Entry').slice(0, 60),
+      supplier_name: String(b.supplier_name || 'Unverified Supplier (Manual)').slice(0, 80),
+      unit_price_usd: b.unit_price_usd !== undefined && b.unit_price_usd !== '' ? Number(b.unit_price_usd) : null,
+      currency: 'USD',
+      price_source: 'MANUAL_ENTRY',
+      stock_qty: Math.max(0, Number(b.stock_qty ?? 0)),
+      reorder_threshold: Math.max(0, Number(b.reorder_threshold ?? 2)),
+      warehouse_location: String(b.warehouse_location || 'WH-GEN').slice(0, 50),
+      lead_time_days: Math.max(1, Number(b.lead_time_days ?? 7)),
+      quality_rating: Math.max(1, Math.min(5, Number(b.quality_rating ?? 4.0))),
+      traceability_batch: String(b.traceability_batch || `MANUAL-${Date.now().toString(36).toUpperCase()}`).slice(0, 50),
+      counterfeit_risk: ['low', 'medium', 'high', 'unverified'].includes(b.counterfeit_risk) ? b.counterfeit_risk : 'unverified',
+      specifications: String(b.specifications || '').slice(0, 240),
+      model_3d_key: String(b.model_3d_key || 'bearing_unit').slice(0, 40),
+      created_at: now,
+      updated_at: now,
+    };
+    ensureDefaultSpareParts().unshift(part);
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'ADD_SPARE_PART',
+      resource_type: 'spare_part',
+      resource_id: part.part_id,
+      details: `${part.part_number} ${part.name} (qty ${part.stock_qty}, MANUAL_ENTRY)`,
+    });
+    db.persist();
+    res.status(201).json({ part });
+  });
+
+  app.post('/api/final4/purchase-requests', requireAuth, (req: AuthenticatedRequest, res) => {
+    const b = req.body || {};
+    const part = ensureDefaultSpareParts().find((p) => p.part_id === b.part_id);
+    if (!part) {
+      res.status(404).json({ error: 'Spare part not found.' });
+      return;
+    }
+    const qty = Math.max(1, Math.min(500, Number(b.quantity ?? 1)));
+    const now = new Date().toISOString();
+    const pr: PurchaseRequestRecord = {
+      request_id: `PR-${Date.now().toString(36).toUpperCase().slice(-6)}`,
+      part_id: part.part_id,
+      part_number: part.part_number,
+      part_name: part.name,
+      quantity: qty,
+      estimated_total_usd: part.unit_price_usd !== null ? Number((part.unit_price_usd * qty).toFixed(2)) : null,
+      supplier_name: part.supplier_name,
+      linked_incident_id: b.linked_incident_id ? String(b.linked_incident_id).slice(0, 40) : undefined,
+      linked_machine_id: b.linked_machine_id ? String(b.linked_machine_id).slice(0, 30) : undefined,
+      urgency: ['routine', 'priority', 'critical'].includes(b.urgency) ? b.urgency : 'priority',
+      status: 'requested',
+      requested_by: req.user!.email,
+      created_at: now,
+      updated_at: now,
+    };
+    if (!db.state.purchase_requests) db.state.purchase_requests = [];
+    db.state.purchase_requests.unshift(pr);
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'CREATE_PURCHASE_REQUEST',
+      resource_type: 'purchase_request',
+      resource_id: pr.request_id,
+      details: `${qty}× ${part.part_number} (requires authorised human approval)`,
+    });
+    db.persist();
+    res.status(201).json({ purchase_request: pr });
+  });
+
+  app.post('/api/final4/purchase-requests/:id/status', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const pr = (db.state.purchase_requests || []).find((r) => r.request_id === req.params.id);
+    if (!pr) {
+      res.status(404).json({ error: 'Purchase request not found.' });
+      return;
+    }
+    const next = String(req.body?.status || '') as PurchaseRequestRecord['status'];
+    if (!['approved', 'rejected', 'ordered', 'delivered', 'installed'].includes(next)) {
+      res.status(400).json({ error: 'Invalid purchase request status.' });
+      return;
+    }
+    pr.status = next;
+    pr.approved_by = req.user!.email;
+    pr.approval_note = String(req.body?.note || '').slice(0, 200);
+    if (next === 'delivered') {
+      const part = ensureDefaultSpareParts().find((p) => p.part_id === pr.part_id);
+      if (part) {
+        part.stock_qty += pr.quantity;
+        part.updated_at = new Date().toISOString();
+      }
+    }
+    pr.updated_at = new Date().toISOString();
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'PURCHASE_REQUEST_STATUS',
+      resource_type: 'purchase_request',
+      resource_id: pr.request_id,
+      details: `Set to ${next} by ${req.user!.email}`,
+    });
+    db.persist();
+    res.json({ purchase_request: pr });
+  });
+
+  // Module 8: AI Production Optimisation & Smart Scheduling
+  app.get('/api/final4/production', (req, res) => {
+    const factoryId = typeof req.query.factory_id === 'string' ? req.query.factory_id : undefined;
+    res.json(buildProductionOptimizationSnapshot(factoryId));
+  });
+
+  app.post('/api/final4/production/schedules', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    const b = req.body || {};
+    const name = String(b.name || '').trim().slice(0, 100);
+    if (!name) {
+      res.status(400).json({ error: 'Schedule name is required.' });
+      return;
+    }
+    const targetUnits = Math.max(10, Number(b.target_units ?? 500));
+    const maintHrs = Math.max(0, Math.min(24, Number(b.maintenance_window_hrs ?? 2)));
+    const workforce = Math.max(1, Math.min(500, Number(b.workforce_count ?? 12)));
+    const eff = Number(Math.max(45, Math.min(97, 88 - maintHrs * 2.1 + Math.min(8, workforce * 0.3))).toFixed(1));
+    const loss = Math.round(targetUnits * ((100 - eff) / 100) * 0.5);
+    const now = new Date().toISOString();
+    const sched: ProductionScheduleRecord = {
+      schedule_id: `SCH-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+      factory_id: String(b.factory_id || db.state.factories[0]?.factory_id || 'FAC-01').slice(0, 24),
+      name,
+      shift: ['Morning', 'Afternoon', 'Night', '24x7'].includes(b.shift) ? b.shift : 'Morning',
+      target_units: targetUnits,
+      planned_machine_ids: Array.isArray(b.planned_machine_ids) ? b.planned_machine_ids.map(String) : db.state.machines.slice(0, 3).map((m) => m.machine_id),
+      maintenance_window_hrs: maintHrs,
+      workforce_count: workforce,
+      estimated_cycle_sec: Number(Math.max(15, 65 - eff * 0.35).toFixed(1)),
+      projected_efficiency_pct: eff,
+      projected_loss_units: loss,
+      status: 'draft',
+      created_by: req.user!.email,
+      safety_validated: false,
+      notes: String(b.notes || 'Draft schedule simulation — live production controls never auto-modified.').slice(0, 300),
+      created_at: now,
+      updated_at: now,
+    };
+    if (!db.state.production_schedules) db.state.production_schedules = [];
+    db.state.production_schedules.unshift(sched);
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'CREATE_PRODUCTION_SCHEDULE',
+      resource_type: 'production_schedule',
+      resource_id: sched.schedule_id,
+      details: `${sched.name} (draft, requires manager approval)`,
+    });
+    db.persist();
+    res.status(201).json({ schedule: sched });
+  });
+
+  app.post('/api/final4/production/schedules/:id/approve', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const sched = (db.state.production_schedules || []).find((s) => s.schedule_id === req.params.id);
+    if (!sched) {
+      res.status(404).json({ error: 'Schedule not found.' });
+      return;
+    }
+    if (!req.body?.safety_validated) {
+      res.status(400).json({ error: 'Explicit safety validation confirmation is required before approving/publishing a schedule.' });
+      return;
+    }
+    sched.status = req.body?.publish ? 'published' : 'approved';
+    sched.safety_validated = true;
+    sched.approved_by = req.user!.email;
+    sched.updated_at = new Date().toISOString();
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'APPROVE_PRODUCTION_SCHEDULE',
+      resource_type: 'production_schedule',
+      resource_id: sched.schedule_id,
+      details: `Marked ${sched.status} with safety validation`,
+    });
+    db.persist();
+    res.json({ schedule: sched });
+  });
+
+  // Module 9: Industrial Digital Compliance & Safety Intelligence
+  app.get('/api/final4/compliance', (req, res) => {
+    const factoryId = typeof req.query.factory_id === 'string' ? req.query.factory_id : undefined;
+    res.json(buildComplianceSnapshot(factoryId));
+  });
+
+  app.post('/api/final4/compliance', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    const b = req.body || {};
+    const title = String(b.title || '').trim().slice(0, 140);
+    if (!title) {
+      res.status(400).json({ error: 'title is required.' });
+      return;
+    }
+    const findings = String(b.findings_summary || '').slice(0, 500);
+    const origin: ComplianceRecord['document_origin'] =
+      b.document_origin === 'AI_SUGGESTION'
+        ? 'AI_SUGGESTION'
+        : b.document_origin === 'SIGNED_VERIFIED_RECORD' && (req.user?.role === 'admin' || req.user?.role === 'engineer')
+          ? 'SIGNED_VERIFIED_RECORD'
+          : 'MANUAL_UPLOAD';
+    const now = new Date().toISOString();
+    const rec: ComplianceRecord = {
+      record_id: `CMP-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+      factory_id: String(b.factory_id || db.state.factories[0]?.factory_id || 'FAC-01').slice(0, 24),
+      machine_id: b.machine_id ? String(b.machine_id).slice(0, 24) : undefined,
+      record_type: ['inspection', 'certificate', 'safety_checklist', 'risk_assessment', 'corrective_action', 'sop', 'regulatory_doc'].includes(b.record_type)
+        ? b.record_type
+        : 'inspection',
+      title,
+      authority_or_standard: String(b.authority_or_standard || 'Internal Plant Standard').slice(0, 100),
+      version: String(b.version || 'v1.0').slice(0, 20),
+      status: origin === 'AI_SUGGESTION' ? 'ai_draft_suggestion' : origin === 'SIGNED_VERIFIED_RECORD' ? 'verified_signed' : 'pending_review',
+      document_origin: origin,
+      issue_date: String(b.issue_date || now.slice(0, 10)).slice(0, 10),
+      expiry_date: b.expiry_date ? String(b.expiry_date).slice(0, 10) : undefined,
+      inspector_or_owner: req.user!.name,
+      findings_summary: findings || 'Recorded via Global Industrial Compliance & Safety Centre.',
+      ai_classification: classifyComplianceDocumentText(title, findings),
+      unresolved_findings: Math.max(0, Number(b.unresolved_findings ?? 0)),
+      created_at: now,
+      updated_at: now,
+    };
+    ensureDefaultComplianceRecords().unshift(rec);
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'CREATE_COMPLIANCE_RECORD',
+      resource_type: 'compliance_record',
+      resource_id: rec.record_id,
+      details: `${rec.title} (${rec.document_origin}, AI class: ${rec.ai_classification})`,
+    });
+    db.persist();
+    res.status(201).json({ record: rec });
+  });
+
+  app.get('/api/export/compliance-excel', async (req, res) => {
+    try {
+      const factoryId = typeof req.query.factory_id === 'string' ? req.query.factory_id : undefined;
+      const buf = await buildComplianceExcelBuffer(factoryId);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="industrial_guard_x_compliance_audit_${new Date().toISOString().slice(0, 10)}.xlsx"`
+      );
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Compliance export failed.' });
+    }
+  });
+
+  // Module 10: Zero-Manual Industrial Intelligence (DETECT → VERIFY)
+  app.get('/api/final4/zero-manual', (_req, res) => {
+    res.json(buildZeroManualSnapshot());
+  });
+
+  app.post('/api/final4/zero-manual/policy', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const policy = ensureZeroManualPolicy();
+    const b = req.body || {};
+    const lvl = Number(b.automation_level) as AutomationLevel;
+    if ([1, 2, 3, 4, 5].includes(lvl)) {
+      policy.automation_level = lvl;
+      const labels: Record<number, string> = {
+        1: 'MONITOR ONLY (Detection & Reporting)',
+        2: 'ASSISTED INTELLIGENCE (Investigation & Recommendations)',
+        3: 'AUTOMATED WORKFLOW (Auto Incident, Notification & Permitted Assign)',
+        4: 'APPROVAL-BASED MAINTENANCE (AI Prepares Actions for Human Approval)',
+        5: 'VERIFIED AUTONOMOUS ADMIN (Low-Risk Validated Admin Automation Only)',
+      };
+      policy.level_label = labels[lvl];
+    }
+    if (typeof b.auto_detect_enabled === 'boolean') policy.auto_detect_enabled = b.auto_detect_enabled;
+    if (typeof b.auto_assign_enabled === 'boolean') policy.auto_assign_enabled = b.auto_assign_enabled;
+    if (typeof b.auto_verify_close_enabled === 'boolean') policy.auto_verify_close_enabled = b.auto_verify_close_enabled;
+    // Safety invariant: physical PLC & purchases always require human approval
+    policy.require_human_approval_for_plc = true;
+    policy.require_human_approval_for_purchase = true;
+    if (typeof b.require_human_approval_for_repair === 'boolean') {
+      policy.require_human_approval_for_repair = b.require_human_approval_for_repair;
+    }
+    if (['en-US', 'kn-IN', 'hi-IN'].includes(b.default_language)) policy.default_language = b.default_language;
+    policy.updated_by = req.user!.email;
+    policy.updated_at = new Date().toISOString();
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'UPDATE_ZERO_MANUAL_POLICY',
+      resource_type: 'zero_manual_policy',
+      resource_id: 'GLOBAL',
+      details: `Level ${policy.automation_level} (${policy.level_label})`,
+    });
+    db.persist();
+    res.json({ policy });
+  });
+
+  app.post('/api/final4/zero-manual/run-cycle', requireAuth, (req: AuthenticatedRequest, res) => {
+    const machineId = typeof req.body?.machine_id === 'string' && req.body.machine_id ? req.body.machine_id : undefined;
+    const result = runZeroManualDetectCycle(req.user!.email, machineId);
+    broadcastWs('incident:updated', { source: 'zero_manual', count: result.created_incidents.length });
+    res.status(201).json({ ...result, snapshot: buildZeroManualSnapshot() });
+  });
+
+  app.post('/api/final4/zero-manual/incidents/:id/action', requireAuth, (req: AuthenticatedRequest, res) => {
+    const inc = (db.state.zm_incidents || []).find((i) => i.zm_id === req.params.id);
+    if (!inc) {
+      res.status(404).json({ error: 'Zero-Manual incident not found.' });
+      return;
+    }
+    const action = String(req.body?.action || '');
+    const now = new Date().toISOString();
+
+    if (action === 'approve_repair') {
+      if (req.user!.role !== 'admin' && req.user!.role !== 'engineer') {
+        res.status(403).json({ error: 'Only Admin or Engineer can approve maintenance repair execution.' });
+        return;
+      }
+      inc.approved_by = req.user!.email;
+      inc.approval_timestamp = now;
+      inc.assignment_status = 'in_progress';
+      inc.stage = 'REPAIR_IN_PROGRESS';
+      inc.work_order_id = inc.work_order_id || `WO-ZM-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+      inc.timeline.push({ stage: 'REPAIR_IN_PROGRESS', actor: req.user!.email, note: `Authorised repair approved (${inc.work_order_id}). LOTO required before work.`, timestamp: now });
+    } else if (action === 'complete_repair') {
+      inc.assignment_status = 'completed';
+      inc.stage = 'REPAIR_COMPLETED';
+      if (req.body?.note) {
+        inc.repair_notes.push({ note_id: `ZRN-${Date.now().toString(36)}`, author: req.user!.name, text: String(req.body.note).slice(0, 400), created_at: now });
+      }
+      inc.timeline.push({ stage: 'REPAIR_COMPLETED', actor: req.user!.email, note: String(req.body?.note || 'Technician recorded repair completion.').slice(0, 200), timestamp: now });
+    } else if (action === 'verify') {
+      const m = db.getMachine(inc.machine_id);
+      const postTemp = Number(req.body?.post_temp_c ?? (m ? Math.max(40, m.temperature - 14) : 58));
+      const postVib = Number(req.body?.post_vib_mms ?? (m ? Math.max(0.8, m.vibration - 2.6) : 1.7));
+      const postHealth = Number(req.body?.post_health_score ?? (m ? Math.min(96, m.health_score + 18) : 88));
+      inc.post_repair_snapshot = {
+        health_score: Number(postHealth.toFixed(1)),
+        temperature_c: Number(postTemp.toFixed(1)),
+        vibration_mms: Number(postVib.toFixed(2)),
+        pressure_bar: inc.pre_repair_snapshot.pressure_bar,
+        current_a: inc.pre_repair_snapshot.current_a,
+      };
+      const healthGain = postHealth - inc.pre_repair_snapshot.health_score;
+      const vibDrop = inc.pre_repair_snapshot.vibration_mms - postVib;
+      const passed = postHealth >= 72 && postVib <= 4.0 && postTemp <= 78;
+      const score = Math.max(15, Math.min(99, Math.round(60 + healthGain * 1.4 + vibDrop * 6)));
+      inc.repair_effectiveness_score = score;
+
+      if (passed) {
+        inc.stage = 'VERIFIED';
+        inc.closed_at = now;
+        inc.estimated_downtime_avoided_hrs = inc.severity === 'critical' ? 8.5 : inc.severity === 'high' ? 4.5 : 2.0;
+        inc.downtime_basis_note = 'Calculated from pre/post recovery delta vs severity baseline repair window (heuristic estimate).';
+        inc.verification_summary = `VERIFIED — Health improved ${inc.pre_repair_snapshot.health_score}% → ${postHealth.toFixed(1)}%, Vibration ${inc.pre_repair_snapshot.vibration_mms} → ${postVib.toFixed(2)} mm/s (Score ${score}/100).`;
+        inc.timeline.push({ stage: 'VERIFYING', actor: 'Verify Engine', note: 'Compared post-repair telemetry against pre-repair baseline.', timestamp: now });
+        inc.timeline.push({ stage: 'VERIFIED', actor: req.user!.email, note: inc.verification_summary, timestamp: now });
+      } else {
+        inc.stage = 'REOPENED';
+        inc.verification_summary = `REOPENED — Post-repair metrics still outside safe band (Health ${postHealth.toFixed(1)}%, Vib ${postVib.toFixed(2)} mm/s, Temp ${postTemp.toFixed(1)}°C). Further engineering diagnosis required.`;
+        inc.timeline.push({ stage: 'REOPENED', actor: 'Verify Engine', note: inc.verification_summary, timestamp: now });
+      }
+      // Update assigned technician load
+      if (inc.assigned_technician_id) {
+        const tech = ensureZmTechnicians().find((t) => t.tech_id === inc.assigned_technician_id);
+        if (tech && tech.active_tasks > 0) tech.active_tasks -= 1;
+      }
+    } else if (action === 'add_note') {
+      const text = String(req.body?.note || '').trim().slice(0, 400);
+      if (text) inc.repair_notes.push({ note_id: `ZRN-${Date.now().toString(36)}`, author: req.user!.name, text, created_at: now });
+    } else {
+      res.status(400).json({ error: 'Unknown action.' });
+      return;
+    }
+
+    inc.updated_at = now;
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: `ZERO_MANUAL_${action.toUpperCase()}`,
+      resource_type: 'zero_manual_incident',
+      resource_id: inc.zm_id,
+      details: `Stage is now ${inc.stage}`,
+    });
+    db.persist();
+    res.json({ incident: inc, snapshot: buildZeroManualSnapshot() });
+  });
+
+  // =========================================================================
+  // MODULES 11–17: ADVANCED GLOBAL INDUSTRY 5.0 INTELLIGENCE EXPANSION
+  // =========================================================================
+
+  // Module 11: Global Supply Chain Risk Intelligence
+  app.get('/api/adv7/supply-chain', (_req, res) => {
+    res.json(buildSupplyChainRiskSnapshot());
+  });
+
+  app.post('/api/adv7/supply-chain/suppliers', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const b = req.body || {};
+    const name = String(b.name || '').trim().slice(0, 100);
+    if (!name) { res.status(400).json({ error: 'Supplier name is required.' }); return; }
+    const sup: SupplierProfileRecord = {
+      supplier_id: `SUP-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+      name,
+      country: String(b.country || 'India').slice(0, 60),
+      city: String(b.city || 'Bengaluru').slice(0, 60),
+      lat: Number(b.lat ?? 12.97),
+      lon: Number(b.lon ?? 77.59),
+      categories: Array.isArray(b.categories) ? b.categories.map(String).slice(0, 8) : ['General Spares'],
+      single_source_critical: Boolean(b.single_source_critical),
+      on_time_delivery_pct: Math.max(0, Math.min(100, Number(b.on_time_delivery_pct ?? 90))),
+      avg_delay_days: Math.max(0, Number(b.avg_delay_days ?? 2)),
+      quality_score: Math.max(1, Math.min(5, Number(b.quality_score ?? 4.5))),
+      risk_score: Math.max(0, Math.min(100, Number(b.risk_score ?? (b.single_source_critical ? 65 : 30)))),
+      status: ['active', 'watch', 'disrupted'].includes(b.status) ? b.status : 'active',
+      data_source: 'MANUAL_ENTRY',
+      updated_at: new Date().toISOString(),
+    };
+    ensureDefaultSuppliers().unshift(sup);
+    db.appendAudit({ user_id: req.user!.user_id, user_email: req.user!.email, action: 'ADD_SUPPLIER', resource_type: 'supplier', resource_id: sup.supplier_id, details: `${sup.name} (${sup.country}, MANUAL_ENTRY)` });
+    db.persist();
+    res.status(201).json({ supplier: sup });
+  });
+
+  app.post('/api/adv7/supply-chain/risks/:id/status', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const r = ensureDefaultSupplyRisks().find((x) => x.risk_id === req.params.id);
+    if (!r) { res.status(404).json({ error: 'Risk alert not found.' }); return; }
+    const st = String(req.body?.status || 'mitigated') as 'open' | 'mitigated' | 'closed';
+    if (!['open', 'mitigated', 'closed'].includes(st)) { res.status(400).json({ error: 'Invalid status.' }); return; }
+    r.status = st;
+    db.appendAudit({ user_id: req.user!.user_id, user_email: req.user!.email, action: 'UPDATE_SUPPLY_RISK', resource_type: 'supply_risk', resource_id: r.risk_id, details: `Status set to ${st}` });
+    db.persist();
+    res.json({ risk: r });
+  });
+
+  // Module 12: Human Safety & Workforce Intelligence (Privacy-Minimised)
+  app.get('/api/adv7/human-safety', (_req, res) => {
+    res.json(buildHumanSafetySnapshot());
+  });
+
+  app.post('/api/adv7/human-safety/incidents', requireAuth, (req: AuthenticatedRequest, res) => {
+    const b = req.body || {};
+    const desc = String(b.description || '').trim().slice(0, 400);
+    if (!desc) { res.status(400).json({ error: 'description is required.' }); return; }
+    const now = new Date().toISOString();
+    const inc: SafetyIncidentRecord = {
+      safety_inc_id: `SAF-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+      factory_id: String(b.factory_id || db.state.factories[0]?.factory_id || 'FAC-01').slice(0, 24),
+      machine_id: b.machine_id ? String(b.machine_id).slice(0, 24) : undefined,
+      zone_label: String(b.zone_label || 'General Floor').slice(0, 80),
+      incident_type: ['near_miss', 'ppe_alert', 'hazard_proximity', 'env_threshold', 'zone_access', 'injury_report'].includes(b.incident_type) ? b.incident_type : 'near_miss',
+      severity: ['low', 'medium', 'high', 'critical'].includes(b.severity) ? b.severity : 'medium',
+      description: desc,
+      status: 'reported',
+      reported_by: req.user!.name,
+      corrective_action: String(b.corrective_action || 'Pending human safety officer review.').slice(0, 300),
+      created_at: now,
+      updated_at: now,
+    };
+    ensureDefaultSafetyIncidents().unshift(inc);
+    db.appendAudit({ user_id: req.user!.user_id, user_email: req.user!.email, action: 'REPORT_SAFETY_INCIDENT', resource_type: 'safety_incident', resource_id: inc.safety_inc_id, details: `${inc.incident_type} (${inc.severity})` });
+    db.persist();
+    res.status(201).json({ incident: inc });
+  });
+
+  app.post('/api/adv7/human-safety/incidents/:id/approve', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const inc = ensureDefaultSafetyIncidents().find((i) => i.safety_inc_id === req.params.id);
+    if (!inc) { res.status(404).json({ error: 'Safety incident not found.' }); return; }
+    inc.status = req.body?.close ? 'closed' : 'officer_approved';
+    inc.approved_by = req.user!.email;
+    inc.updated_at = new Date().toISOString();
+    db.appendAudit({ user_id: req.user!.user_id, user_email: req.user!.email, action: 'SAFETY_OFFICER_DECISION', resource_type: 'safety_incident', resource_id: inc.safety_inc_id, details: `Human officer set status to ${inc.status}` });
+    db.persist();
+    res.json({ incident: inc });
+  });
+
+  app.post('/api/adv7/human-safety/workforce', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const b = req.body || {};
+    const name = String(b.display_name || '').trim().slice(0, 60);
+    if (!name) { res.status(400).json({ error: 'display_name is required.' }); return; }
+    const w: WorkforceMemberRecord = {
+      worker_id: `EMP-${Date.now().toString(36).toUpperCase().slice(-4)}`,
+      display_name: name,
+      role_title: String(b.role_title || 'Technician').slice(0, 60),
+      factory_id: String(b.factory_id || db.state.factories[0]?.factory_id || 'FAC-01').slice(0, 24),
+      skills: String(b.skills || 'general').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 8),
+      certifications: [{ name: String(b.cert_name || 'Basic Plant Safety'), expires_at: String(b.cert_expires || new Date(Date.now() + 180 * 86400000).toISOString().slice(0, 10)), status: 'valid' }],
+      safety_training_valid: true,
+      ppe_compliant_last_check: true,
+      wearable_consented: Boolean(b.wearable_consented),
+      fatigue_status: b.wearable_consented ? 'nominal' : 'not_monitored',
+      restricted_zone_clearance: Boolean(b.restricted_zone_clearance),
+      available: true,
+      created_at: new Date().toISOString(),
+    };
+    ensureDefaultWorkforce().unshift(w);
+    db.appendAudit({ user_id: req.user!.user_id, user_email: req.user!.email, action: 'ADD_WORKFORCE_PROFILE', resource_type: 'workforce', resource_id: w.worker_id, details: `${w.display_name} (wearable consent: ${w.wearable_consented})` });
+    db.persist();
+    res.status(201).json({ worker: w });
+  });
+
+  // Module 13: Full Factory Digital Twin Simulator
+  app.get('/api/adv7/factory-twin', (req, res) => {
+    const factoryId = typeof req.query.factory_id === 'string' ? req.query.factory_id : undefined;
+    res.json(buildFactoryTwinSnapshot(factoryId));
+  });
+
+  app.post('/api/adv7/factory-twin/layouts', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const b = req.body || {};
+    const name = String(b.name || '').trim().slice(0, 80);
+    if (!name) { res.status(400).json({ error: 'Layout name required.' }); return; }
+    const spacing = Math.max(0.7, Math.min(1.4, Number(b.zone_spacing_factor ?? 0.9)));
+    const lay: FactoryTwinLayoutRecord = {
+      layout_id: `LAY-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+      factory_id: String(b.factory_id || db.state.factories[0]?.factory_id || 'FAC-01'),
+      name,
+      description: String(b.description || 'Alternative layout simulation').slice(0, 200),
+      zone_spacing_factor: spacing,
+      agv_lane_enabled: Boolean(b.agv_lane_enabled ?? true),
+      utility_overlay: ['all', 'electrical', 'water', 'hvac'].includes(b.utility_overlay) ? b.utility_overlay : 'all',
+      projected_capacity_gain_pct: Number(((1.05 - spacing) * 35).toFixed(1)),
+      created_by: req.user!.email,
+      created_at: new Date().toISOString(),
+    };
+    ensureDefaultFactoryTwinLayouts().unshift(lay);
+    db.appendAudit({ user_id: req.user!.user_id, user_email: req.user!.email, action: 'SAVE_FACTORY_TWIN_LAYOUT', resource_type: 'factory_layout', resource_id: lay.layout_id, details: `${lay.name} (est gain ${lay.projected_capacity_gain_pct}%)` });
+    db.persist();
+    res.status(201).json({ layout: lay });
+  });
+
+  // Module 14: Materials & Component Lifecycle Intelligence
+  app.get('/api/adv7/materials', (_req, res) => {
+    res.json(buildMaterialsSnapshot());
+  });
+
+  // Module 15: Industrial Disaster & Emergency Simulation (Strictly SIMULATED)
+  app.get('/api/adv7/disaster', (_req, res) => {
+    res.json(buildDisasterSnapshot());
+  });
+
+  app.post('/api/adv7/disaster/run', requireAuth, (req: AuthenticatedRequest, res) => {
+    const b = req.body || {};
+    const types: DisasterScenarioRunRecord['scenario_type'][] = ['fire_smoke', 'electrical_failure', 'explosion_risk', 'chemical_leak', 'hazardous_gas', 'flooding', 'power_outage', 'machine_breakdown'];
+    const stype = types.includes(b.scenario_type) ? b.scenario_type : 'fire_smoke';
+    const sev: DisasterScenarioRunRecord['severity'] = ['moderate', 'high', 'severe'].includes(b.severity) ? b.severity : 'high';
+    const run = runDisasterSimulation({
+      factoryId: String(b.factory_id || db.state.factories[0]?.factory_id || 'FAC-01'),
+      scenarioType: stype,
+      severity: sev,
+      affectedZone: String(b.affected_zone || 'Production Zone A').slice(0, 60),
+      executedBy: req.user!.email,
+    });
+    db.appendAudit({ user_id: req.user!.user_id, user_email: req.user!.email, action: 'RUN_DISASTER_SIMULATION', resource_type: 'disaster_sim', resource_id: run.run_id, details: `SIMULATED ${run.title} (no live alarms triggered)` });
+    db.persist();
+    res.status(201).json({ run });
+  });
+
+  // Module 16: Industrial Financial Intelligence
+  app.get('/api/adv7/financial', (req, res) => {
+    const factoryId = typeof req.query.factory_id === 'string' ? req.query.factory_id : undefined;
+    res.json(buildFinancialSnapshot(factoryId));
+  });
+
+  app.post('/api/adv7/financial/entries', requireAuth, requireRole(['admin', 'engineer']), (req: AuthenticatedRequest, res) => {
+    const b = req.body || {};
+    const amount = Number(b.amount_usd);
+    if (!Number.isFinite(amount) || amount <= 0) { res.status(400).json({ error: 'Valid positive amount_usd is required.' }); return; }
+    const types: FinancialEntryRecord['entry_type'][] = ['operating_cost', 'maintenance_spend', 'spare_parts', 'energy_cost', 'downtime_loss', 'depreciation', 'budget'];
+    const entry: FinancialEntryRecord = {
+      entry_id: `FIN-${Date.now().toString(36).toUpperCase().slice(-5)}`,
+      factory_id: String(b.factory_id || db.state.factories[0]?.factory_id || 'FAC-01'),
+      machine_id: b.machine_id ? String(b.machine_id).slice(0, 24) : undefined,
+      entry_type: types.includes(b.entry_type) ? b.entry_type : 'maintenance_spend',
+      amount_usd: Number(amount.toFixed(2)),
+      period: String(b.period || new Date().toISOString().slice(0, 7)).slice(0, 12),
+      description: String(b.description || 'Manual financial entry').slice(0, 240),
+      provenance: b.provenance === 'CALCULATED_ESTIMATE' ? 'CALCULATED_ESTIMATE' : 'MANUAL_ENTRY',
+      approval_status: 'pending_approval',
+      created_by: req.user!.email,
+      created_at: new Date().toISOString(),
+    };
+    ensureDefaultFinancialEntries().unshift(entry);
+    db.appendAudit({ user_id: req.user!.user_id, user_email: req.user!.email, action: 'ADD_FINANCIAL_ENTRY', resource_type: 'financial_entry', resource_id: entry.entry_id, details: `${entry.entry_type} $${entry.amount_usd} (pending approval)` });
+    db.persist();
+    res.status(201).json({ entry });
+  });
+
+  app.get('/api/export/financial-excel', async (req, res) => {
+    try {
+      const factoryId = typeof req.query.factory_id === 'string' ? req.query.factory_id : undefined;
+      const buf = await buildFinancialExcelBuffer(factoryId);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="industrial_guard_x_financial_${new Date().toISOString().slice(0, 10)}.xlsx"`);
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Financial Excel export failed.' });
+    }
+  });
+
+  // Module 17: Universal Industrial Knowledge Graph & AI Reasoning Engine
+  app.get('/api/adv7/knowledge-graph', (req, res) => {
+    const type = typeof req.query.type === 'string' ? req.query.type : 'ALL';
+    const search = typeof req.query.search === 'string' ? req.query.search : '';
+    res.json(buildUniversalKnowledgeGraph(type, search));
+  });
+
+  app.post('/api/adv7/knowledge-graph/query', (req, res) => {
+    const question = String(req.body?.question || '').trim().slice(0, 300);
+    if (!question) { res.status(400).json({ error: 'question is required.' }); return; }
+    res.json(queryKnowledgeGraphNaturalLanguage(question));
+  });
+
+  // =========================================================================
+  // UNIVERSAL MANUFACTURING, 10-LAYER 3D PARTS, INDIA FACTORY, TRANSPORT & SEARCH
+  // =========================================================================
+  app.get('/api/uni/industries', (req, res) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const group = String(req.query.group || 'ALL');
+    const items = UNIVERSAL_INDUSTRIES.filter((ind) => {
+      if (group !== 'ALL' && ind.group !== group) return false;
+      if (!q) return true;
+      const hay = `${ind.name} ${ind.process_flow.join(' ')} ${ind.machine_categories.join(' ')} ${ind.india_clusters.join(' ')} ${ind.common_faults.join(' ')}`.toLowerCase();
+      return hay.includes(q);
+    });
+    res.json({
+      total: UNIVERSAL_INDUSTRIES.length,
+      filtered: items.length,
+      industries: items,
+      data_notice: 'Industry profiles distinguish PUBLIC_REFERENCE and ESTIMATED entries. Verify exact manufacturer plate specs before safety-critical maintenance.',
+    });
+  });
+
+  app.get('/api/uni/parts-3d', (req, res) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const sector = String(req.query.sector || 'ALL');
+    const machineId = String(req.query.machine_id || '');
+    const machines = UNIVERSAL_MACHINES_3D.filter((m) => (sector === 'ALL' || m.sector_id === sector) && (!machineId || m.machine_id === machineId));
+    const allParts = UNIVERSAL_MACHINES_3D.flatMap((m) => m.parts).filter((p) => {
+      if (sector !== 'ALL' && p.sector_id !== sector) return false;
+      if (machineId && p.machine_id !== machineId) return false;
+      if (!q) return true;
+      return `${p.part_number} ${p.name} ${p.machine_name} ${p.material} ${p.specs} ${p.failure_modes.join(' ')}`.toLowerCase().includes(q);
+    });
+    res.json({
+      layers: TEN_INSPECTION_LAYERS,
+      machines,
+      all_machines_index: UNIVERSAL_MACHINES_3D.map((m) => ({ machine_id: m.machine_id, name: m.name, sector_id: m.sector_id, sector_name: m.sector_name, archetype: m.archetype, basis: m.basis })),
+      parts: allParts,
+      total_parts: allParts.length,
+      model_notice: '3D layer-by-layer assemblies use procedural engineering reference models. Verify physical OEM CAD and dimensions before part procurement.',
+    });
+  });
+
+  app.get('/api/uni/india-factories', (req, res) => {
+    const stateCode = String(req.query.state || 'ALL').toUpperCase();
+    const category = String(req.query.category || 'ALL');
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const entries = INDIA_STATES_UT.filter((s) => {
+      if (stateCode !== 'ALL' && s.code !== stateCode) return false;
+      if (category !== 'ALL' && !s.categories.includes(category)) return false;
+      if (!q) return true;
+      return `${s.name} ${s.hubs.join(' ')} ${s.categories.join(' ')} ${s.sample_factory_name}`.toLowerCase().includes(q);
+    });
+    res.json({
+      total_states_uts: INDIA_STATES_UT.length,
+      categories: FACTORY_CATEGORIES_INDIA,
+      entries,
+      all_entries: INDIA_STATES_UT,
+      disclaimer: 'All 28 States & 8 Union Territories show verified public industrial cluster profiles paired with SIMULATED 3D demonstration factory twins — NOT claimed live physical telemetry.',
+    });
+  });
+
+  app.get('/api/uni/transport-3d', (req, res) => {
+    const mode = String(req.query.mode || 'ALL');
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const vehicles = UNIVERSAL_VEHICLES.filter((v) => {
+      if (mode !== 'ALL' && v.mode !== mode) return false;
+      if (!q) return true;
+      return `${v.name} ${v.category} ${v.spare_parts.join(' ')} ${v.common_faults.join(' ')}`.toLowerCase().includes(q);
+    });
+    res.json({
+      total: UNIVERSAL_VEHICLES.length,
+      vehicles,
+      modes: ['road', 'railway', 'aviation', 'water', 'industrial_public'],
+      disclaimer: 'Procedural 3D digital twins for inspection, training, and component exploration. Verify OEM maintenance manuals for certified transport servicing.',
+    });
+  });
+
+  app.get('/api/uni/sensor-faults', (_req, res) => {
+    res.json(getSensorFaultSnapshot());
+  });
+
+  app.post('/api/uni/fault-sim/run', requireAuth, (req: AuthenticatedRequest, res) => {
+    const b = req.body || {};
+    const run = runUniversalFaultSimulation({
+      industryId: String(b.industry_id || 'IND-TEX-SILK'),
+      assetName: String(b.asset_name || 'Automatic Silk Reeling Machine').slice(0, 100),
+      componentName: String(b.component_name || 'Main Bearing Unit').slice(0, 100),
+      faultId: String(b.fault_id || 'bearing_damage'),
+      severityOverride: b.severity ? String(b.severity) : undefined,
+      executedBy: req.user!.email,
+    });
+    db.appendAudit({ user_id: req.user!.user_id, user_email: req.user!.email, action: 'RUN_UNIVERSAL_FAULT_SIM', resource_type: 'universal_fault_sim', resource_id: run.sim_id, details: `SIMULATED ${run.fault_label} on ${run.asset_name}` });
+    db.persist();
+    res.status(201).json({ run });
+  });
+
+  app.post('/api/uni/fault-sim/verify', requireAuth, (req: AuthenticatedRequest, res) => {
+    const simId = String(req.body?.sim_id || '').trim();
+    const updated = verifySimulatedRepair(simId);
+    if (!updated) { res.status(404).json({ error: 'Simulation run not found.' }); return; }
+    db.appendAudit({ user_id: req.user!.user_id, user_email: req.user!.email, action: 'VERIFY_SIMULATED_REPAIR', resource_type: 'universal_fault_sim', resource_id: updated.sim_id, details: 'Post-repair baseline verification simulated.' });
+    db.persist();
+    res.json({ run: updated });
+  });
+
+  app.get('/api/uni/search', (req, res) => {
+    const q = String(req.query.q || '').slice(0, 160);
+    res.json(runUniversalSearch(q));
+  });
+
+  // =========================================================================
+  // ENTERPRISE INTELLIGENCE UPGRADE (E2, E3, E4, E5, E7 + OIL-PRESSURE E2E)
+  // =========================================================================
+  app.get('/api/enterprise/overview', (_req, res) => {
+    res.json(getEnterpriseOverview());
+  });
+
+  app.get('/api/enterprise/global-intel', (_req, res) => {
+    res.json(getGlobalMachineIntelligence());
+  });
+
+  app.get('/api/enterprise/benchmarks', (_req, res) => {
+    res.json(getBenchmarkAnalytics());
+  });
+
+  app.get('/api/enterprise/fault-profiles', (_req, res) => {
+    res.json({ profiles: FAULT_PROFILES, provenance: 'SIMULATED' });
+  });
+
+  app.get('/api/enterprise/workflow/oil-pressure', (_req, res) => {
+    res.json({ workflow: getOilPressureWorkflow() });
+  });
+
+  const ALLOWED_OIL_STAGES = new Set([
+    'detect',
+    'investigate',
+    'root_cause',
+    'visualize_3d',
+    'simulate',
+    'forecast',
+    'recommend',
+  ]);
+
+  app.post('/api/enterprise/workflow/oil-pressure/advance', requireAuth, (req: AuthenticatedRequest, res) => {
+    const stage = String(req.body?.stage || '').trim();
+    if (!ALLOWED_OIL_STAGES.has(stage)) {
+      res.status(400).json({ error: `Invalid workflow stage: ${stage || '(empty)'}.` });
+      return;
+    }
+    const machineId = req.body?.machine_id ? String(req.body.machine_id).slice(0, 64) : undefined;
+    const wf = advanceOilPressureStage(
+      stage as 'detect' | 'investigate' | 'root_cause' | 'visualize_3d' | 'simulate' | 'forecast' | 'recommend',
+      req.user!.email,
+      machineId
+    );
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: `ENTERPRISE_OIL_WF_${stage.toUpperCase()}`,
+      resource_type: 'enterprise_workflow',
+      resource_id: wf.workflow_id,
+      details: `Advanced oil-pressure workflow to stage '${stage}' on ${wf.machine_id}`,
+    });
+    db.persist();
+    res.json({ workflow: wf });
+  });
+
+  app.post(
+    '/api/enterprise/workflow/oil-pressure/approve',
+    requireAuth,
+    requireRole(['admin', 'engineer', 'operator']),
+    (req: AuthenticatedRequest, res) => {
+      try {
+        const decision = String(req.body?.decision || '').trim();
+        if (decision !== 'approved' && decision !== 'rejected') {
+          res.status(400).json({ error: 'Decision must be "approved" or "rejected".' });
+          return;
+        }
+        const wf = decideOilPressureApproval({
+          decision,
+          userEmail: req.user!.email,
+          userRole: req.user!.role,
+          note: req.body?.note ? String(req.body.note).slice(0, 300) : undefined,
+        });
+        db.appendAudit({
+          user_id: req.user!.user_id,
+          user_email: req.user!.email,
+          action: `ENTERPRISE_OIL_WF_${decision.toUpperCase()}`,
+          resource_type: 'enterprise_workflow',
+          resource_id: wf.workflow_id,
+          details: `Human gate ${decision} by ${req.user!.email} (${req.user!.role})`,
+        });
+        db.persist();
+        res.json({ workflow: wf });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Approval update failed.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/enterprise/workflow/oil-pressure/repair',
+    requireAuth,
+    requireRole(['admin', 'engineer', 'operator']),
+    (req: AuthenticatedRequest, res) => {
+      try {
+        const wf = recordOilPressureRepair({
+          technicianEmail: req.user!.email,
+          partsReplaced: Array.isArray(req.body?.parts_replaced)
+            ? req.body.parts_replaced.map((p: unknown) => String(p).slice(0, 120))
+            : undefined,
+          notes: req.body?.notes ? String(req.body.notes).slice(0, 400) : undefined,
+          lotoCleared: Boolean(req.body?.loto_cleared),
+        });
+        db.appendAudit({
+          user_id: req.user!.user_id,
+          user_email: req.user!.email,
+          action: 'ENTERPRISE_OIL_WF_REPAIR',
+          resource_type: 'enterprise_workflow',
+          resource_id: wf.workflow_id,
+          details: 'Repair recorded with LOTO confirmation.',
+        });
+        db.persist();
+        res.json({ workflow: wf });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Repair recording failed.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/enterprise/workflow/oil-pressure/verify',
+    requireAuth,
+    requireRole(['admin', 'engineer', 'operator']),
+    (req: AuthenticatedRequest, res) => {
+      try {
+        const wf = verifyOilPressureRecovery(req.user!.email);
+        db.appendAudit({
+          user_id: req.user!.user_id,
+          user_email: req.user!.email,
+          action: 'ENTERPRISE_OIL_WF_VERIFY',
+          resource_type: 'enterprise_workflow',
+          resource_id: wf.workflow_id,
+          details: 'Post-repair telemetry verification passed (SIMULATED recovery baseline).',
+        });
+        db.persist();
+        res.json({ workflow: wf });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Verification failed.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/enterprise/workflow/oil-pressure/reset',
+    requireAuth,
+    requireRole(['admin', 'engineer', 'operator']),
+    (req: AuthenticatedRequest, res) => {
+      const machineId = req.body?.machine_id ? String(req.body.machine_id).slice(0, 64) : undefined;
+      const wf = resetOilPressureWorkflow(req.user!.email, machineId);
+      db.appendAudit({
+        user_id: req.user!.user_id,
+        user_email: req.user!.email,
+        action: 'ENTERPRISE_OIL_WF_RESET',
+        resource_type: 'enterprise_workflow',
+        resource_id: wf.workflow_id,
+        details: 'Reset oil-pressure end-to-end demonstration workflow.',
+      });
+      db.persist();
+      res.json({ workflow: wf });
+    }
+  );
+
+  app.post('/api/enterprise/simulations/run', requireAuth, (req: AuthenticatedRequest, res) => {
+    const b = req.body || {};
+    const severity = Number(b.severity ?? 6);
+    const loadFactor = Number(b.load_factor ?? 1.0);
+    const ambientTempC = Number(b.ambient_temp_c ?? 28);
+    if (!Number.isFinite(severity) || !Number.isFinite(loadFactor) || !Number.isFinite(ambientTempC)) {
+      res.status(400).json({ error: 'Numeric severity, load_factor, and ambient_temp_c are required.' });
+      return;
+    }
+    const run = runLabSimulation({
+      machineId: String(b.machine_id || 'M001').slice(0, 64),
+      faultId: String(b.fault_id || 'oil_pressure_drop').slice(0, 64),
+      severity,
+      loadFactor,
+      ambientTempC,
+      executedBy: req.user!.email,
+    });
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'ENTERPRISE_SIM_RUN',
+      resource_type: 'enterprise_sim',
+      resource_id: run.sim_id,
+      details: `SIMULATED ${run.fault_name} (sev=${run.severity}, load=${run.load_factor})`,
+    });
+    db.persist();
+    res.status(201).json({ run });
+  });
+
+  app.post('/api/enterprise/forecast/run', requireAuth, (req: AuthenticatedRequest, res) => {
+    const b = req.body || {};
+    const severity = Number(b.severity ?? 6);
+    const loadFactor = Number(b.load_factor ?? 1.0);
+    if (!Number.isFinite(severity) || !Number.isFinite(loadFactor)) {
+      res.status(400).json({ error: 'Numeric severity and load_factor are required.' });
+      return;
+    }
+    const forecast = runRulForecast({
+      machineId: String(b.machine_id || 'M001').slice(0, 64),
+      faultId: String(b.fault_id || 'oil_pressure_drop').slice(0, 64),
+      severity,
+      loadFactor,
+    });
+    db.appendAudit({
+      user_id: req.user!.user_id,
+      user_email: req.user!.email,
+      action: 'ENTERPRISE_RUL_FORECAST',
+      resource_type: 'enterprise_forecast',
+      resource_id: forecast.forecast_id,
+      details: `FORECAST P50 RUL ${forecast.p50_hours}h on ${forecast.machine_id}`,
+    });
+    db.persist();
+    res.status(201).json({ forecast });
   });
 
   // =========================================================================

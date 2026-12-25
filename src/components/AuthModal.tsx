@@ -29,8 +29,9 @@ interface GoogleAccountsIdApi {
 export const AuthModal: React.FC = () => {
   const { authModalOpen, setAuthModalOpen, authStatus, setAuthSession, pushToast } = useApp();
   const [mode, setMode] = useState<'gmail' | 'bootstrap' | 'login' | 'register'>('gmail');
-  const [email, setEmail] = useState('engineer.ops@gmail.com');
-  const [name, setName] = useState('Reliability Engineer');
+  const [email, setEmail] = useState('engineer.mfg@gmail.com');
+  const [name, setName] = useState('Engineering / Manufacturer');
+  const [gmailPortal, setGmailPortal] = useState<'factory_monitor' | 'engineering_manufacturer' | 'general_user'>('engineering_manufacturer');
   const [password, setPassword] = useState('');
   const [adminPasscode, setAdminPasscode] = useState('');
   const [role, setRole] = useState<Role>('engineer');
@@ -159,7 +160,7 @@ export const AuthModal: React.FC = () => {
 
       const payload =
         mode === 'gmail'
-          ? { email, name }
+          ? { email, name, login_portal: gmailPortal }
           : mode === 'bootstrap'
             ? { email, name, password, admin_passcode: adminPasscode || undefined }
             : mode === 'register'
@@ -354,6 +355,37 @@ export const AuthModal: React.FC = () => {
         )}
 
         <form onSubmit={submit} className="space-y-3 text-xs">
+          {mode === 'gmail' && (
+            <div className="space-y-2">
+              <label className="block text-[#94A3B8]">Select Gmail Access Portal (Any @gmail.com Allowed)</label>
+              <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                {([
+                  ['factory_monitor', 'Factory Monitor'],
+                  ['engineering_manufacturer', 'Eng / Manufacturer'],
+                  ['general_user', 'General User'],
+                ] as const).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setGmailPortal(id)}
+                    className={`py-1.5 px-1.5 rounded border cursor-pointer font-medium ${
+                      gmailPortal === id
+                        ? 'bg-[#00C8E8]/20 text-[#00C8E8] border-[#00C8E8]'
+                        : 'bg-[#0B1220] text-[#94A3B8] border-slate-700 hover:text-[#F8FAFC]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="bg-[#0B1220] border border-slate-800 rounded p-2 text-[10px] text-[#94A3B8] leading-relaxed space-y-0.5">
+                <div className="text-[#CBD5E1] font-semibold">Recommended Strong Institutional Mail IDs:</div>
+                <div>Admin HQ: <span className="font-mono text-[#22C55E]">igx.global.admin.control@gmail.com</span> (requires password/admin claim)</div>
+                <div>Manufacturer Eng: <span className="font-mono text-[#00C8E8]">igx.mfg.reliability.eng@gmail.com</span></div>
+              </div>
+            </div>
+          )}
+
           {(mode === 'gmail' || mode === 'bootstrap' || mode === 'register') && (
             <div>
               <label className="block text-[#94A3B8] mb-1">Full Name</label>

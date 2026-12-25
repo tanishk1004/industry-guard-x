@@ -2,40 +2,58 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Atom,
   BarChart3,
   Bell,
   Bot,
   Box,
+  Building2,
   Compass,
   Cpu,
   Database,
+  DollarSign,
   Eye,
+  Factory,
   FileArchive,
   FileText,
+  Flame,
   FlaskConical,
   GitFork,
   Globe,
   GraduationCap,
+  HeartPulse,
   Layers,
   LayoutDashboard,
+  Leaf,
   Lock,
+  MapPin,
   Menu,
   Mic,
+  Network,
+  Package,
   Radio,
   Search,
   Settings,
+  Shield,
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Train,
+  Truck,
   Users,
+  Video,
   Volume2,
   VolumeX,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { WorkspaceId } from '../types/app';
 import { VoiceAssistantWidget } from './VoiceAssistantWidget';
+import { AmbientMachineBackdrop } from './visuals/AmbientMachineBackdrop';
+import { UniversalAssetImage } from './visuals/PartIllustration';
+import { resolveVisualForQuery } from '../data/visualLibrary';
 
 interface NavGroup {
   title: string;
@@ -52,6 +70,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'machine_catalogue', label: 'Universal Machines (25)', icon: Box },
       { id: 'component_library', label: 'Component Library', icon: Layers },
       { id: 'sensor_monitoring', label: 'Live Sensor Monitoring', icon: Radio },
+      { id: 'operations_hub', label: 'Operations & Fleet Hub', icon: Globe },
     ],
   },
   {
@@ -92,6 +111,58 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'reports', label: 'Reports & Analytics', icon: FileText },
       { id: 'access_management', label: 'User & Access Mgmt', icon: Users },
       { id: 'settings', label: 'Settings & Audit', icon: Settings },
+    ],
+  },
+  {
+    title: 'Industry 5.0 Expansion',
+    items: [
+      { id: 'industry5_command', label: 'Industry 5.0 Command', icon: Activity },
+      { id: 'scada_plc', label: 'SCADA / PLC / OT Hub', icon: Cpu },
+      { id: 'dt_simulator', label: 'DT Failure Simulator', icon: FlaskConical },
+      { id: 'cybersecurity', label: 'OT Cybersecurity', icon: Shield },
+      { id: 'control_tower', label: 'Global Control Tower', icon: Globe },
+      { id: 'ar_remote', label: 'AR Remote Expert', icon: Video },
+      { id: 'energy_carbon', label: 'Energy & Carbon', icon: Leaf },
+    ],
+  },
+  {
+    title: 'Zero-Manual & Final 4',
+    items: [
+      { id: 'zero_manual', label: 'Zero-Manual Command', icon: Zap },
+      { id: 'spare_parts', label: 'Spare Parts & Supply', icon: Package },
+      { id: 'production_opt', label: 'Production Optimisation', icon: Factory },
+      { id: 'compliance_safety', label: 'Compliance & Safety', icon: ShieldCheck },
+      { id: 'global_xr_catalog', label: '3D AR/VR Transport & Parts', icon: Compass },
+    ],
+  },
+  {
+    title: 'Advanced 7 (M11–M17)',
+    items: [
+      { id: 'supply_chain_risk', label: 'Supply Chain Risk (M11)', icon: Truck },
+      { id: 'human_safety', label: 'Human Safety & Staff (M12)', icon: HeartPulse },
+      { id: 'factory_twin_3d', label: '3D Factory Twin (M13)', icon: Building2 },
+      { id: 'materials_lifecycle', label: 'Materials Lifecycle (M14)', icon: Atom },
+      { id: 'disaster_sim', label: 'Disaster Simulator (M15)', icon: Flame },
+      { id: 'financial_intel', label: 'Financial Intel (M16)', icon: DollarSign },
+      { id: 'knowledge_graph_uni', label: 'Knowledge Graph (M17)', icon: Network },
+    ],
+  },
+  {
+    title: 'Universal Ecosystem',
+    items: [
+      { id: 'universal_search', label: 'Universal Search', icon: Search },
+      { id: 'visual_library', label: 'Visual Library (3D/2D)', icon: Layers },
+      { id: 'universal_industries', label: '17 Industry Sectors', icon: Factory },
+      { id: 'universal_parts_3d', label: '10-Layer 3D Parts AR', icon: Layers },
+      { id: 'india_factory_3d', label: 'India 3D Factory Map', icon: MapPin },
+      { id: 'universal_transport_3d', label: 'Transport 3D Twin', icon: Train },
+      { id: 'sensor_fault_sim', label: 'Sensor & Fault Sim', icon: Activity },
+    ],
+  },
+  {
+    title: 'Enterprise Upgrade',
+    items: [
+      { id: 'enterprise_intelligence', label: 'Oil-Pressure E2E & RUL', icon: ShieldCheck },
     ],
   },
 ];
@@ -142,10 +213,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const showRightContext = !FULL_WIDTH_SPATIAL_VIEWS.has(workspace) && workspace !== 'dashboard';
 
   return (
-    <div className="min-h-screen bg-[#0B1220] text-[#F8FAFC] flex">
+    <div className="relative min-h-screen bg-[#070D18] text-[#F8FAFC] flex">
+      {/* Subtle Context-Matched Machine Parts Backdrop Across Every Page */}
+      <AmbientMachineBackdrop workspace={workspace} />
+
       {/* Left Sidebar (Desktop) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 bg-[#0F192B] border-r border-slate-800/80 flex flex-col transition-transform lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-64 bg-[#0B1220]/90 border-r border-slate-800/80 flex flex-col transition-transform lg:static lg:z-20 lg:translate-x-0 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -232,13 +306,29 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </span>
             <Lock className="w-3.5 h-3.5 text-[#00C8E8] shrink-0" />
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                window.localStorage.removeItem('igx_intro_seen');
+              } catch {
+                // ignore storage restrictions
+              }
+              window.dispatchEvent(new CustomEvent('igx_replay_intro'));
+              setMobileMenuOpen(false);
+            }}
+            className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded bg-[#0B1220]/70 border border-slate-800/80 text-[11px] font-mono text-[#94A3B8] hover:text-[#00C8E8] hover:border-[#00C8E8]/60 transition cursor-pointer"
+          >
+            <Sparkles className="w-3 h-3 text-[#00C8E8]" />
+            <span>Replay 3D Intro</span>
+          </button>
         </div>
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="relative z-10 flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="h-14 border-b border-slate-800/80 bg-[#0F192B]/90 px-4 flex items-center justify-between gap-3 sticky top-0 z-30">
+        <header className="h-14 border-b border-slate-800/80 bg-[#0F192B]/84 px-4 flex items-center justify-between gap-3 sticky top-0 z-30">
           <div className="flex items-center gap-3 flex-1 min-w-0">
             <button onClick={() => setMobileMenuOpen(true)} className="lg:hidden text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer">
               <Menu className="w-5 h-5" />
@@ -362,9 +452,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <main className="flex-1 p-4 sm:p-6 overflow-x-hidden min-w-0">{children}</main>
 
           {showRightContext && selectedMachine && (
-            <aside className="hidden 2xl:block w-72 border-l border-slate-800/80 bg-[#0F192B]/60 p-4 space-y-4 shrink-0">
+            <aside className="hidden 2xl:block w-72 border-l border-slate-800/80 bg-[#0B1220]/76 p-4 space-y-4 shrink-0">
               <div className="text-[10px] font-mono uppercase text-[#64748B]">Focused Asset Context</div>
-              <div className="bg-[#172437] border border-slate-800 rounded-lg p-3 space-y-2 text-xs">
+              <div className="bg-[#111C2E]/90 border border-slate-800 rounded-lg overflow-hidden text-xs">
+                <UniversalAssetImage
+                  asset={resolveVisualForQuery(`${selectedMachine.machine_type} ${selectedMachine.name}`)}
+                  aspectClass="aspect-[16/9]"
+                  showModeLabel
+                />
+                <div className="p-3 space-y-2">
                 <div className="font-mono text-[#00C8E8]">{selectedMachine.machine_id}</div>
                 <div className="font-bold text-[#F8FAFC]">{selectedMachine.name}</div>
                 <div className="grid grid-cols-2 gap-2 pt-1 font-mono text-[11px]">
@@ -384,6 +480,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     <div className="text-[#64748B]">STATE</div>
                     <div className="text-[#00C8E8] uppercase">{selectedMachine.operational_state}</div>
                   </div>
+                </div>
                 </div>
               </div>
 

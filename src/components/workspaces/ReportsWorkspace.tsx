@@ -111,6 +111,12 @@ export const ReportsWorkspace: React.FC = () => {
           >
             <Plus className="w-3.5 h-3.5" /> {busy ? 'Generating...' : 'Generate Report'}
           </button>
+          <a
+            href="/api/export/excel-12-sheets"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-[#22C55E] text-[#0B1220] text-xs font-semibold hover:opacity-90"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" /> 12-Sheet XLSX
+          </a>
         </div>
       </div>
 

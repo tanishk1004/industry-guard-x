@@ -45,3 +45,60 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+@keyframes igx-scan-sweep {
+  0% { transform: translateY(-100%); opacity: 0; }
+  15% { opacity: 0.85; }
+  85% { opacity: 0.85; }
+  100% { transform: translateY(110vh); opacity: 0; }
+}
+
+@keyframes igx-x-energy {
+  0%, 100% {
+    text-shadow: 0 0 18px rgba(0, 163, 255, 0.75), 0 0 38px rgba(0, 200, 232, 0.45);
+    filter: brightness(1.05);
+  }
+  50% {
+    text-shadow: 0 0 30px rgba(0, 200, 232, 0.95), 0 0 60px rgba(0, 163, 255, 0.65), 0 0 10px rgba(245, 158, 11, 0.35);
+    filter: brightness(1.25);
+  }
+}
+
+@keyframes igx-beam-vert {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100vw); }
+}
+
+.igx-scan-sweep {
+  animation: igx-scan-sweep 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.igx-x-energy {
+  animation: igx-x-energy 2.8s ease-in-out infinite;
+}
+
+.igx-beam-horiz {
+  animation: igx-beam-vert 6.5s linear infinite;
+}
+
+@keyframes igx-slow-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.igx-slow-spin {
+  animation: igx-slow-spin 96s linear infinite;
+}
+
+.igx-slow-spin-rev {
+  animation: igx-slow-spin 124s linear infinite reverse;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 1.5px solid rgba(0, 200, 232, 0.7);
+  outline-offset: 2px;
+}
+

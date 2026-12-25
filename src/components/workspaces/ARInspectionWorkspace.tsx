@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, CheckCircle2, Database, Info, Link2, Smartphone, ShieldAlert, Sparkles, VideoOff } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { Machine3DViewer, TwinViewMode } from '../three/Machine3DViewer';
+import { playAlertSound, requestBrowserNotificationPermission } from '../../utils/soundAlerts';
 
 interface ARCapabilities {
   checked: boolean;
@@ -479,6 +480,23 @@ export const ARInspectionWorkspace: React.FC = () => {
               )}
             </div>
           )}
+
+          <div className="bg-[#0F192B] border border-slate-800 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
+            <span className="text-[#F59E0B] uppercase">AR Emergency Alert Audio &amp; Visuals</span>
+            <div className="flex flex-wrap gap-1.5">
+              <button onClick={() => playAlertSound('warning')} className="px-2 py-0.5 rounded bg-[#0B1220] border border-[#F59E0B]/40 text-[#F59E0B] cursor-pointer">Warn</button>
+              <button onClick={() => playAlertSound('error')} className="px-2 py-0.5 rounded bg-[#0B1220] border border-[#EF4444]/40 text-[#EF4444] cursor-pointer">Critical</button>
+              <button onClick={() => playAlertSound('emergency_shutdown')} className="px-2 py-0.5 rounded bg-[#0B1220] border border-[#EF4444] text-[#EF4444] cursor-pointer">Shutdown</button>
+              <button onClick={() => playAlertSound('offline')} className="px-2 py-0.5 rounded bg-[#0B1220] border border-slate-600 text-[#CBD5E1] cursor-pointer">Offline</button>
+              <button onClick={() => playAlertSound('repair_completed')} className="px-2 py-0.5 rounded bg-[#0B1220] border border-[#22C55E]/40 text-[#22C55E] cursor-pointer">Repaired</button>
+              <button
+                onClick={() => void requestBrowserNotificationPermission().then((p) => pushToast('info', 'Browser Alerts', `Permission status: ${p}`))}
+                className="px-2 py-0.5 rounded bg-[#00C8E8]/15 border border-[#00C8E8]/50 text-[#00C8E8] cursor-pointer"
+              >
+                Push Alerts
+              </button>
+            </div>
+          </div>
 
           <Machine3DViewer
             machine={machine}

@@ -18,6 +18,15 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { BarMetricChart, TimeSeriesChart } from '../Charts';
+import {
+  HERO_COMMAND_IMAGE,
+  INDUSTRY_SECTOR_VISUALS,
+  INDUSTRIAL_PARTS_VISUALS,
+  TRANSPORT_VISUALS,
+  VisualAssetEntry,
+} from '../../data/visualLibrary';
+import { UniversalAssetImage } from '../visuals/PartIllustration';
+import { UniversalAssetModal } from '../visuals/UniversalAssetModal';
 
 export const CommandCenterWorkspace: React.FC = () => {
   const {
@@ -38,6 +47,7 @@ export const CommandCenterWorkspace: React.FC = () => {
   const [resetBusy, setResetBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [inspectAsset, setInspectAsset] = useState<VisualAssetEntry | null>(null);
 
   const machines = useMemo(() => {
     const all = data?.machines || [];
@@ -223,17 +233,83 @@ export const CommandCenterWorkspace: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header & Repeatable Demo + Excel Sync Bar */}
+      {/* Cinematic Precision Facility Hero Banner */}
+      <div className="relative overflow-hidden rounded-xl border border-slate-800 bg-[#060B14] min-h-[190px] flex items-end">
+        <img
+          src={HERO_COMMAND_IMAGE}
+          alt="Precision automated industrial manufacturing floor"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover object-center opacity-75"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#04070D]/95 via-[#04070D]/75 to-[#04070D]/30" />
+        <div className="relative z-10 w-full p-5 sm:p-6 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div className="space-y-1.5 max-w-2xl">
+            <div className="text-[11px] font-mono text-[#00C8E8]">
+              Live Plant Telemetry · Interactive 3D Cutaways · Excel Synced
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-[#F8FAFC] tracking-tight" style={{ textWrap: 'balance' }}>
+              Executive Plant Operations Overview
+            </h1>
+            <p className="text-xs text-[#CBD5E1] leading-relaxed">
+              Cross-filter KPIs dynamically by active dataset or machine class — inspect mechanical assemblies, sectors, and sensor-linked faults in 3D.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setWorkspace('visual_library')}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#00A3FF] hover:bg-[#00C8E8] text-[#04070D] text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+            >
+              <Box className="w-3.5 h-3.5" />
+              Visual Library
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspace('digital_twin')}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#0B1220]/90 border border-slate-700 hover:border-[#00C8E8] text-[#F8FAFC] text-xs font-medium transition cursor-pointer whitespace-nowrap"
+            >
+              Open 3D Twin
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Featured Interactive Machine Parts & Industry Visual Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        {[
+          INDUSTRIAL_PARTS_VISUALS[0],
+          INDUSTRIAL_PARTS_VISUALS[4],
+          INDUSTRY_SECTOR_VISUALS[0],
+          INDUSTRY_SECTOR_VISUALS[1],
+          TRANSPORT_VISUALS[0],
+        ].map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setInspectAsset(item)}
+            className="group text-left rounded-xl border border-slate-800 bg-[#0F192B] hover:border-[#00A3FF]/70 overflow-hidden transition cursor-pointer"
+          >
+            <UniversalAssetImage asset={item} aspectClass="aspect-[16/10]" showModeLabel />
+            <div className="p-2.5">
+              <div className="text-[10px] font-mono text-[#94A3B8] truncate">{item.category}</div>
+              <div className="text-xs font-semibold text-[#F8FAFC] group-hover:text-[#00C8E8] truncate mt-0.5">
+                {item.title}
+              </div>
+            </div>
+          </button>
+        ))}
+      </div>
+
+      {/* Existing Repeatable Demo + Excel Sync Bar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
         <div>
-          <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-[#00C8E8]">
-            <span>Power BI Analytical Command Center</span>
-            <span className="text-slate-600">/</span>
-            <span className="text-[#F59E0B]">Live Telemetry · Reactive Dataset KPIs · Excel Synced</span>
+          <div className="flex items-center gap-2 text-[11px] font-mono text-[#00C8E8]">
+            <span>Analytical Command Center</span>
+            <span className="text-slate-600">·</span>
+            <span className="text-[#F59E0B]">Reactive Dataset KPIs</span>
           </div>
-          <h1 className="text-2xl font-bold text-[#F8FAFC] mt-1">Executive Plant Operations Overview</h1>
           <p className="text-xs text-[#94A3B8] mt-1">
-            Cross-filter KPIs dynamically by active dataset or machine class — all Fleet Health, Attention, Incident, Risk, and Maintenance records persist live to Excel.
+            All Fleet Health, Attention, Incident, Risk, and Maintenance records persist live to Excel.
           </p>
         </div>
 
@@ -652,6 +728,10 @@ export const CommandCenterWorkspace: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {inspectAsset && (
+        <UniversalAssetModal asset={inspectAsset} onClose={() => setInspectAsset(null)} />
+      )}
     </div>
   );
 };

@@ -61,6 +61,19 @@ export const AccessManagementWorkspace: React.FC = () => {
     }
   };
 
+  const updateAccessTier = async (userId: string, accessTier: string) => {
+    try {
+      await apiFetch(`/api/users/${userId}/access`, {
+        method: 'PATCH',
+        body: JSON.stringify({ access_tier: accessTier, account_verified: true }),
+      });
+      await loadUsers();
+      pushToast('success', 'Access Tier Updated', `Assigned ${accessTier} permissions and logged audit event.`);
+    } catch (err) {
+      pushToast('error', 'Access Tier Update Failed', err instanceof Error ? err.message : 'Admin access required.');
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
@@ -152,7 +165,8 @@ export const AccessManagementWorkspace: React.FC = () => {
                   <th className="py-2 pr-3">Email</th>
                   <th className="py-2 pr-3">Auth Provider</th>
                   <th className="py-2 pr-3">Role</th>
-                  <th className="py-2">Admin Assign</th>
+                  <th className="py-2 pr-3">Admin Assign</th>
+                  <th className="py-2">3-Role Access Tier</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
@@ -162,7 +176,7 @@ export const AccessManagementWorkspace: React.FC = () => {
                     <td className="py-2 pr-3 font-mono text-[#00C8E8]">{u.email}</td>
                     <td className="py-2 pr-3 font-mono text-[10px] text-[#CBD5E1]">{u.auth_provider || 'local'}</td>
                     <td className="py-2 pr-3 font-mono uppercase text-[#22C55E]">{u.extended_role || u.role}</td>
-                    <td className="py-2">
+                    <td className="py-2 pr-3">
                       {authStatus.user?.role === 'admin' ? (
                         <select
                           value={u.role}
@@ -173,6 +187,24 @@ export const AccessManagementWorkspace: React.FC = () => {
                           <option value="engineer">engineer</option>
                           <option value="operator">operator</option>
                           <option value="viewer">viewer</option>
+                        </select>
+                      ) : (
+                        <span className="text-[#64748B]">Admin only</span>
+                      )}
+                    </td>
+                    <td className="py-2">
+                      {authStatus.user?.role === 'admin' ? (
+                        <select
+                          defaultValue={
+                            u.role === 'admin' ? 'admin_global' : u.role === 'engineer' ? 'engineering' : u.role === 'operator' ? 'factory_monitoring' : 'general_user'
+                          }
+                          onChange={(e) => void updateAccessTier(u.user_id, e.target.value)}
+                          className="bg-[#0B1220] border border-slate-700 rounded px-2 py-1 text-[11px] text-[#00C8E8]"
+                        >
+                          <option value="admin_global">Admin – Global Control</option>
+                          <option value="factory_monitoring">Factory Monitoring</option>
+                          <option value="engineering">Engineering</option>
+                          <option value="general_user">General User</option>
                         </select>
                       ) : (
                         <span className="text-[#64748B]">Admin only</span>

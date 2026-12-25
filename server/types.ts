@@ -54,6 +54,9 @@ export interface UserRecord {
   name: string;
   role: Role;
   extended_role?: 'super_admin' | 'admin' | 'industrial_engineer' | 'maintenance_engineer' | 'operator' | 'viewer';
+  access_tier?: 'admin_global' | 'factory_monitoring' | 'engineering' | 'general_user';
+  assigned_factory_ids?: string[];
+  account_verified?: boolean;
   auth_provider?: 'local' | 'gmail' | 'google_oauth';
   google_sub?: string;
   picture_url?: string;
@@ -68,6 +71,9 @@ export interface FactoryRecord {
   location: string;
   sector: string;
   timezone: string;
+  company_name?: string;
+  approval_status?: 'approved' | 'pending' | 'rejected';
+  approved_by?: string;
   created_at: string;
 }
 
@@ -554,6 +560,15 @@ export interface InvestigationRecord {
   updated_at: string;
 }
 
+export type IncidentWorkflowStage =
+  | 'DETECTED'
+  | 'INVESTIGATING'
+  | 'ASSIGNED'
+  | 'REPAIR IN PROGRESS'
+  | 'REPAIR COMPLETED'
+  | 'VERIFICATION'
+  | 'CLOSED';
+
 export interface IncidentRecord {
   incident_id: string;
   machine_id: string;
@@ -561,6 +576,16 @@ export interface IncidentRecord {
   title: string;
   severity: 'low' | 'moderate' | 'high' | 'critical';
   status: 'open' | 'investigating' | 'awaiting_approval' | 'maintenance_scheduled' | 'resolved' | 'escalated';
+  workflow_stage?: IncidentWorkflowStage;
+  component_id?: string;
+  fault_category?: string;
+  recommended_action?: string;
+  root_cause?: string;
+  acknowledged_by?: string;
+  acknowledged_at?: string;
+  closed_at?: string;
+  verification_result?: string;
+  workflow_history?: Array<{ stage: string; actor: string; note: string; timestamp: string }>;
   detection_timestamp: string;
   modalities_involved: string[];
   investigation_id?: string;
@@ -889,6 +914,30 @@ export interface DatabaseSchema {
   registry_plugins?: RegistryPluginRecord[];
   fault_injections?: FaultInjectionResult[];
   machine_test_datasets?: Record<string, MachineTestReport[]>;
+  fleet_vehicles?: FleetVehicleRecord[];
+  alert_rules?: AlertRuleRecord[];
+  scada_devices?: ScadaDeviceRecord[];
+  scada_events?: ScadaEventRecord[];
+  ot_security_incidents?: OtSecurityIncidentRecord[];
+  dt_sim_runs?: DtFailureSimRun[];
+  remote_expert_sessions?: RemoteExpertSessionRecord[];
+  energy_config?: EnergyCarbonConfig;
+  spare_parts?: SparePartRecord[];
+  purchase_requests?: PurchaseRequestRecord[];
+  production_schedules?: ProductionScheduleRecord[];
+  compliance_records?: ComplianceRecord[];
+  zm_policy?: ZeroManualPolicy;
+  zm_incidents?: ZeroManualIncidentRecord[];
+  zm_notifications?: ZeroManualNotificationRecord[];
+  zm_technicians?: TechnicianProfileRecord[];
+  supply_chain_suppliers?: SupplierProfileRecord[];
+  supply_chain_risks?: SupplyChainRiskAlertRecord[];
+  workforce_registry?: WorkforceMemberRecord[];
+  safety_incidents?: SafetyIncidentRecord[];
+  factory_twin_layouts?: FactoryTwinLayoutRecord[];
+  materials_catalog?: MaterialSpecRecord[];
+  disaster_scenarios?: DisasterScenarioRunRecord[];
+  financial_entries?: FinancialEntryRecord[];
 }
 
 export type FaultInjectionType =
@@ -1019,4 +1068,518 @@ export interface MachineTestReport {
   created_by: string;
   created_at: string;
 }
+
+export interface FleetVehicleRecord {
+  vehicle_id: string;
+  factory_id: string;
+  name: string;
+  vehicle_type: 'car' | 'bus' | 'truck' | 'heavy_duty' | 'forklift' | 'tractor' | 'excavator' | 'railway' | 'marine' | 'transport';
+  manufacturer: string;
+  model: string;
+  serial_or_vin: string;
+  status: 'HEALTHY' | 'NORMAL' | 'WARNING' | 'CRITICAL' | 'UNDER MAINTENANCE' | 'OFFLINE';
+  engine_temp_c: number;
+  engine_rpm: number;
+  fuel_level_pct: number;
+  battery_health_pct: number;
+  speed_kmh: number;
+  engine_load_pct: number;
+  tyre_pressure_psi: number;
+  brake_health_pct: number;
+  transmission_health_pct: number;
+  operating_hours: number;
+  dtc_codes: string[];
+  connection_mode: 'simulated' | 'telematics_live';
+  last_updated: string;
+}
+
+export interface AlertRuleRecord {
+  rule_id: string;
+  name: string;
+  metric: 'temperature' | 'vibration' | 'pressure' | 'current' | 'oil_level' | 'health_score' | 'offline';
+  threshold: number;
+  severity: 'warning' | 'critical' | 'emergency_shutdown';
+  channels: Array<'in_app' | 'sound' | 'browser_push' | 'voice'>;
+  enabled: boolean;
+  created_by: string;
+  created_at: string;
+}
+
+export interface ScadaDeviceRecord {
+  device_id: string;
+  factory_id: string;
+  machine_id?: string;
+  name: string;
+  device_type: 'SCADA_SERVER' | 'PLC' | 'OPC_UA_SERVER' | 'MQTT_BROKER' | 'MODBUS_GATEWAY' | 'IIOT_GATEWAY';
+  manufacturer: string;
+  protocol: 'OPC_UA' | 'MQTT' | 'MODBUS_TCP' | 'REST_API' | 'WEBSOCKET' | 'MANUFACTURER_API';
+  endpoint_label: string;
+  status: 'connected_live' | 'simulated_active' | 'degraded' | 'offline';
+  mode: 'read_only' | 'interlock_controlled';
+  latency_ms: number;
+  packet_loss_pct: number;
+  firmware_version: string;
+  last_heartbeat: string;
+  registered_by: string;
+  created_at: string;
+}
+
+export interface ScadaEventRecord {
+  event_id: string;
+  device_id: string;
+  factory_id: string;
+  machine_id?: string;
+  event_type: 'telemetry' | 'alarm' | 'comm_interruption' | 'control_request' | 'alarm_correlated';
+  severity: 'info' | 'warning' | 'critical';
+  message: string;
+  correlated_incident_id?: string;
+  timestamp: string;
+}
+
+export interface OtSecurityIncidentRecord {
+  sec_id: string;
+  factory_id: string;
+  device_id?: string;
+  category:
+    | 'unusual_device_access'
+    | 'suspicious_login'
+    | 'unauthorized_connection'
+    | 'network_anomaly'
+    | 'plc_comm_anomaly'
+    | 'config_change'
+    | 'unauthorized_api'
+    | 'credential_risk'
+    | 'data_integrity';
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  status: 'detected' | 'investigating' | 'contained' | 'resolved';
+  title: string;
+  evidence: string;
+  recommended_containment: string;
+  operational_impact: string;
+  investigated_by?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DtFailureSimRun {
+  sim_id: string;
+  machine_id: string;
+  component_id: string;
+  scenario_id: string;
+  scenario_label: string;
+  parameters: {
+    severity_pct: number;
+    load_pct: number;
+    ambient_temp_c: number;
+    duration_hours: number;
+  };
+  baseline_telemetry: Record<string, number>;
+  predicted_telemetry: Record<string, number>;
+  progression: Array<{
+    step: number;
+    hour: number;
+    stage_label: string;
+    health_pct: number;
+    temp_c: number;
+    vibration_mms: number;
+    risk_score: number;
+  }>;
+  estimated_rul_hours: number | null;
+  rul_note: string;
+  predicted_downtime_hours: number;
+  maintenance_recommendation: string;
+  linked_incident_id?: string;
+  provenance: 'MODELLED_SIMULATION';
+  created_by: string;
+  created_at: string;
+}
+
+export interface RemoteExpertSessionRecord {
+  session_id: string;
+  factory_id: string;
+  machine_id: string;
+  incident_id?: string;
+  title: string;
+  status: 'active' | 'ended';
+  recording_consent: boolean;
+  participants: Array<{ email: string; name: string; role: string; joined_at: string }>;
+  annotations: Array<{
+    annotation_id: string;
+    x_pct: number;
+    y_pct: number;
+    label: string;
+    severity: 'info' | 'warning' | 'critical';
+    author: string;
+    created_at: string;
+  }>;
+  notes: Array<{ note_id: string; author: string; text: string; created_at: string }>;
+  ai_summary?: string;
+  created_by: string;
+  created_at: string;
+  ended_at?: string;
+}
+
+export interface EnergyCarbonConfig {
+  emission_factor_kg_per_kwh: number;
+  region_label: string;
+  renewable_share_pct: number;
+  source_note: string;
+  updated_by: string;
+  updated_at: string;
+}
+
+// ============================================================================
+// FINAL FOUR MODULES (MODULES 7, 8, 9, 10) + GLOBAL TRANSPORT & SPARE XR
+// ============================================================================
+
+export type TransportMode = 'road' | 'air' | 'water' | 'industrial';
+
+export interface SparePartRecord {
+  part_id: string;
+  part_number: string;
+  name: string;
+  category: string;
+  sector: TransportMode;
+  compatible_asset_types: string[];
+  compatible_machine_ids: string[];
+  manufacturer: string;
+  supplier_name: string;
+  unit_price_usd: number | null;
+  currency: string;
+  price_source: 'DEMONSTRATION_DATA' | 'MANUAL_ENTRY' | 'SUPPLIER_API';
+  stock_qty: number;
+  reorder_threshold: number;
+  warehouse_location: string;
+  lead_time_days: number;
+  quality_rating: number;
+  traceability_batch: string;
+  counterfeit_risk: 'low' | 'medium' | 'high' | 'unverified';
+  specifications: string;
+  last_replaced_at?: string;
+  model_3d_key: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PurchaseRequestRecord {
+  request_id: string;
+  part_id: string;
+  part_number: string;
+  part_name: string;
+  quantity: number;
+  estimated_total_usd: number | null;
+  supplier_name: string;
+  linked_incident_id?: string;
+  linked_machine_id?: string;
+  urgency: 'routine' | 'priority' | 'critical';
+  status: 'requested' | 'approved' | 'rejected' | 'ordered' | 'delivered' | 'installed';
+  requested_by: string;
+  approved_by?: string;
+  approval_note?: string;
+  tracking_ref?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProductionScheduleRecord {
+  schedule_id: string;
+  factory_id: string;
+  name: string;
+  shift: 'Morning' | 'Afternoon' | 'Night' | '24x7';
+  target_units: number;
+  planned_machine_ids: string[];
+  maintenance_window_hrs: number;
+  workforce_count: number;
+  estimated_cycle_sec: number;
+  projected_efficiency_pct: number;
+  projected_loss_units: number;
+  status: 'draft' | 'approved' | 'published' | 'archived';
+  created_by: string;
+  approved_by?: string;
+  safety_validated: boolean;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ComplianceRecord {
+  record_id: string;
+  factory_id: string;
+  machine_id?: string;
+  record_type: 'inspection' | 'certificate' | 'safety_checklist' | 'risk_assessment' | 'corrective_action' | 'sop' | 'regulatory_doc';
+  title: string;
+  authority_or_standard: string;
+  version: string;
+  status: 'verified_signed' | 'pending_review' | 'expired' | 'expiring_soon' | 'ai_draft_suggestion';
+  document_origin: 'SIGNED_VERIFIED_RECORD' | 'MANUAL_UPLOAD' | 'AI_SUGGESTION';
+  issue_date: string;
+  expiry_date?: string;
+  inspector_or_owner: string;
+  findings_summary: string;
+  evidence_ref?: string;
+  ai_classification?: string;
+  unresolved_findings: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type AutomationLevel = 1 | 2 | 3 | 4 | 5;
+
+export interface ZeroManualPolicy {
+  automation_level: AutomationLevel;
+  level_label: string;
+  auto_detect_enabled: boolean;
+  auto_investigate_enabled: boolean;
+  auto_explain_enabled: boolean;
+  auto_notify_enabled: boolean;
+  auto_assign_enabled: boolean;
+  auto_verify_close_enabled: boolean;
+  require_human_approval_for_repair: boolean;
+  require_human_approval_for_purchase: boolean;
+  require_human_approval_for_plc: boolean;
+  default_language: 'en-US' | 'kn-IN' | 'hi-IN';
+  verification_window_minutes: number;
+  updated_by: string;
+  updated_at: string;
+}
+
+export type ZeroManualStage =
+  | 'DETECTED'
+  | 'INVESTIGATING'
+  | 'EXPLAINED'
+  | 'NOTIFIED'
+  | 'ASSIGNED'
+  | 'APPROVAL_PENDING'
+  | 'REPAIR_IN_PROGRESS'
+  | 'REPAIR_COMPLETED'
+  | 'VERIFYING'
+  | 'VERIFIED'
+  | 'REOPENED';
+
+export interface ZeroManualIncidentRecord {
+  zm_id: string;
+  incident_id?: string;
+  factory_id: string;
+  machine_id: string;
+  machine_name: string;
+  component_id: string;
+  stage: ZeroManualStage;
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  confidence_pct: number;
+  is_recurring: boolean;
+  provenance: 'SIMULATED_TELEMETRY' | 'CONNECTED_LIVE_SENSOR';
+  detection_timestamp: string;
+  first_notified_at?: string;
+  assigned_technician_id?: string;
+  assigned_technician_name?: string;
+  assignment_mode: 'policy_auto' | 'manager_approval' | 'manual';
+  assignment_status: 'unassigned' | 'pending_approval' | 'accepted' | 'in_progress' | 'completed';
+  approved_by?: string;
+  approval_timestamp?: string;
+  pre_repair_snapshot: {
+    health_score: number;
+    temperature_c: number;
+    vibration_mms: number;
+    pressure_bar: number;
+    current_a: number;
+  };
+  post_repair_snapshot?: {
+    health_score: number;
+    temperature_c: number;
+    vibration_mms: number;
+    pressure_bar: number;
+    current_a: number;
+  };
+  sensors_triggered: string[];
+  root_cause_hypotheses: string[];
+  missing_information: string[];
+  explanations: {
+    en: {
+      what_happened: string;
+      affected_asset: string;
+      first_observed: string;
+      supporting_readings: string;
+      probable_root_cause: string;
+      severity_summary: string;
+      consequence_if_unaddressed: string;
+      recommended_actions: string[];
+      supporting_evidence: string;
+      missing_info: string;
+    };
+    kn_summary: string;
+    hi_summary: string;
+  };
+  compatible_part_ids: string[];
+  work_order_id?: string;
+  repair_notes: Array<{ note_id: string; author: string; text: string; created_at: string }>;
+  parts_used: Array<{ part_id: string; qty: number }>;
+  repair_effectiveness_score: number | null;
+  verification_summary?: string;
+  estimated_downtime_avoided_hrs: number | null;
+  downtime_basis_note: string;
+  timeline: Array<{ stage: ZeroManualStage; actor: string; note: string; timestamp: string }>;
+  updated_at: string;
+  closed_at?: string;
+}
+
+export interface ZeroManualNotificationRecord {
+  zm_notif_id: string;
+  zm_id: string;
+  factory_id: string;
+  machine_id: string;
+  severity: string;
+  channels: string[];
+  recipient_role: string;
+  status: 'delivered' | 'queued' | 'deduplicated' | 'failed';
+  message: string;
+  created_at: string;
+}
+
+export interface TechnicianProfileRecord {
+  tech_id: string;
+  name: string;
+  email: string;
+  role_title: string;
+  factory_id: string;
+  skills: string[];
+  available: boolean;
+  active_tasks: number;
+  location_label: string;
+}
+
+// ============================================================================
+// MODULES 11–17: ADVANCED GLOBAL INDUSTRY 5.0 INTELLIGENCE EXPANSION
+// ============================================================================
+
+export interface SupplierProfileRecord {
+  supplier_id: string;
+  name: string;
+  country: string;
+  city: string;
+  lat: number;
+  lon: number;
+  categories: string[];
+  single_source_critical: boolean;
+  on_time_delivery_pct: number;
+  avg_delay_days: number;
+  quality_score: number;
+  risk_score: number;
+  status: 'active' | 'watch' | 'disrupted';
+  alternative_supplier_id?: string;
+  data_source: 'DEMONSTRATION_DATA' | 'MANUAL_ENTRY' | 'SUPPLIER_API';
+  updated_at: string;
+}
+
+export interface SupplyChainRiskAlertRecord {
+  risk_id: string;
+  supplier_id: string;
+  title: string;
+  category: 'logistics_delay' | 'single_source' | 'raw_material' | 'geopolitical' | 'quality' | 'shortage_forecast';
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  affected_part_ids: string[];
+  estimated_delay_days: number;
+  resilience_action: string;
+  status: 'open' | 'mitigated' | 'closed';
+  provenance: 'FORECAST' | 'DEMONSTRATION_DATA' | 'MANUAL_ENTRY';
+  created_at: string;
+}
+
+export interface WorkforceMemberRecord {
+  worker_id: string;
+  display_name: string;
+  role_title: string;
+  factory_id: string;
+  skills: string[];
+  certifications: Array<{ name: string; expires_at: string; status: 'valid' | 'expiring_soon' | 'expired' }>;
+  safety_training_valid: boolean;
+  ppe_compliant_last_check: boolean;
+  wearable_consented: boolean;
+  fatigue_status: 'not_monitored' | 'nominal' | 'caution';
+  restricted_zone_clearance: boolean;
+  available: boolean;
+  created_at: string;
+}
+
+export interface SafetyIncidentRecord {
+  safety_inc_id: string;
+  factory_id: string;
+  machine_id?: string;
+  zone_label: string;
+  incident_type: 'near_miss' | 'ppe_alert' | 'hazard_proximity' | 'env_threshold' | 'zone_access' | 'injury_report';
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  description: string;
+  status: 'reported' | 'under_review' | 'officer_approved' | 'closed';
+  reported_by: string;
+  approved_by?: string;
+  corrective_action: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FactoryTwinLayoutRecord {
+  layout_id: string;
+  factory_id: string;
+  name: string;
+  description: string;
+  zone_spacing_factor: number;
+  agv_lane_enabled: boolean;
+  utility_overlay: 'all' | 'electrical' | 'water' | 'hvac';
+  projected_capacity_gain_pct: number;
+  created_by: string;
+  created_at: string;
+}
+
+export interface MaterialSpecRecord {
+  material_id: string;
+  grade: string;
+  name: string;
+  category: 'steel' | 'stainless' | 'alloy' | 'titanium' | 'aluminium' | 'copper' | 'ceramic' | 'polymer';
+  tensile_mpa: number;
+  max_temp_c: number;
+  corrosion_resistance: 'low' | 'medium' | 'high' | 'excellent';
+  fatigue_limit_mpa: number;
+  density_g_cm3: number;
+  relative_cost_index: number;
+  compatible_environments: string[];
+  typical_components: string[];
+  data_basis: 'REFERENCE_ESTIMATE' | 'VALIDATED_SPEC';
+  notes: string;
+}
+
+export interface DisasterScenarioRunRecord {
+  run_id: string;
+  factory_id: string;
+  scenario_type: 'fire_smoke' | 'electrical_failure' | 'explosion_risk' | 'chemical_leak' | 'hazardous_gas' | 'flooding' | 'power_outage' | 'machine_breakdown';
+  title: string;
+  severity: 'moderate' | 'high' | 'severe';
+  affected_zone: string;
+  hazard_radius_m: number;
+  est_evacuation_sec: number;
+  est_downtime_hrs: number;
+  exposed_workers_est: number;
+  required_resources: string[];
+  response_steps: string[];
+  recovery_plan: string;
+  provenance: 'SIMULATED';
+  executed_by: string;
+  created_at: string;
+}
+
+export interface FinancialEntryRecord {
+  entry_id: string;
+  factory_id: string;
+  machine_id?: string;
+  entry_type: 'operating_cost' | 'maintenance_spend' | 'spare_parts' | 'energy_cost' | 'downtime_loss' | 'depreciation' | 'budget';
+  amount_usd: number;
+  period: string;
+  description: string;
+  provenance: 'ACTUAL_RECORD' | 'CALCULATED_ESTIMATE' | 'MANUAL_ENTRY';
+  approval_status: 'recorded' | 'pending_approval' | 'approved';
+  created_by: string;
+  approved_by?: string;
+  created_at: string;
+}
+
+
+
 
