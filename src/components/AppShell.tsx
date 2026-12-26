@@ -163,6 +163,7 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'Enterprise Upgrade',
     items: [
       { id: 'enterprise_intelligence', label: 'Oil-Pressure E2E & RUL', icon: ShieldCheck },
+      { id: 'hardware_connectivity', label: 'Hardware IoT & 16-Step Lab', icon: Radio },
     ],
   },
 ];

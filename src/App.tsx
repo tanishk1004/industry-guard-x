@@ -43,6 +43,7 @@ import { SensorFaultSimWorkspace } from './components/workspaces/SensorFaultSimW
 import { UniversalSearchWorkspace } from './components/workspaces/UniversalSearchWorkspace';
 import { VisualLibraryWorkspace } from './components/workspaces/VisualLibraryWorkspace';
 import { EnterpriseIntelligenceWorkspace } from './components/workspaces/EnterpriseIntelligenceWorkspace';
+import { HardwareConnectivityWorkspace } from './components/workspaces/HardwareConnectivityWorkspace';
 
 const WorkspaceRouter: React.FC = () => {
   const { workspace, loading } = useApp();
@@ -174,6 +175,8 @@ const WorkspaceRouter: React.FC = () => {
       return <VisualLibraryWorkspace />;
     case 'enterprise_intelligence':
       return <EnterpriseIntelligenceWorkspace />;
+    case 'hardware_connectivity':
+      return <HardwareConnectivityWorkspace />;
     default:
       return <CommandCenterWorkspace />;
   }

@@ -97,6 +97,30 @@ import {
   runRulForecast,
   verifyOilPressureRecovery,
 } from './server/services/enterpriseUpgradeEngine.ts';
+import {
+  ConnectivityProtocol,
+  MachineCategory,
+  OperatingMode,
+  SensorModality,
+  acknowledgeAlert,
+  approveMaintenanceTicket,
+  authenticateDeviceToken,
+  buildMachineReport,
+  completeMaintenanceRepair,
+  createMaintenanceTicket,
+  getGatewayTemplates,
+  getHardwareOverview,
+  getMachineReadings,
+  hwEvents,
+  ingestReadings,
+  registerPhysicalMachine,
+  revokeDevice,
+  rotateDeviceToken,
+  runDiagnostic16Lab,
+  runEndToEndValidation,
+  runSimulationForMachine,
+  verifyMaintenanceTicket,
+} from './server/services/hardwareConnectivityEngine.ts';
 import { UNIVERSAL_COMPONENT_CATEGORIES, UNIVERSAL_MACHINE_TYPES } from './server/db/universalRegistry.ts';
 import { EXTENDED_SECTOR_MACHINE_TYPES, LAYER_DEFINITIONS } from './server/db/garmentMachines.ts';
 import { DiagnosticFaultScenario, runMachineSpecificDiagnosis } from './server/services/faultDiagnosisEngine.ts';
@@ -4885,6 +4909,286 @@ async function startServer() {
     });
     db.persist();
     res.status(201).json({ forecast });
+  });
+
+  // =========================================================================
+  // REAL-WORLD HARDWARE CONNECTIVITY & IoT INTELLIGENCE CENTER (/api/hw/*)
+  // =========================================================================
+  app.get('/api/hw/overview', (_req, res) => {
+    res.json(getHardwareOverview());
+  });
+
+  // Live Server-Sent Events stream for real-time telemetry, alerts & status
+  app.get('/api/hw/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+    res.write(`data: ${JSON.stringify({ type: 'connected', ts: new Date().toISOString() })}\n\n`);
+
+    const onEvent = (payload: unknown) => {
+      try {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      } catch {
+        // ignore closed sockets
+      }
+    };
+    const ping = setInterval(() => {
+      try {
+        res.write(`: heartbeat ${Date.now()}\n\n`);
+      } catch {
+        clearInterval(ping);
+      }
+    }, 20000);
+
+    hwEvents.on('telemetry', onEvent);
+    hwEvents.on('update', onEvent);
+
+    req.on('close', () => {
+      clearInterval(ping);
+      hwEvents.off('telemetry', onEvent);
+      hwEvents.off('update', onEvent);
+    });
+  });
+
+  app.get('/api/hw/machines/:id/readings', (req, res) => {
+    const rawMode = String(req.query.mode || 'REAL_HARDWARE').toUpperCase();
+    const mode: OperatingMode =
+      rawMode === 'SIMULATION' || rawMode === 'HISTORICAL' ? rawMode : 'REAL_HARDWARE';
+    res.json(getMachineReadings(String(req.params.id).slice(0, 64), mode));
+  });
+
+  app.get('/api/hw/machines/:id/gateway-templates', (req, res) => {
+    try {
+      const proto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : req.protocol || 'https';
+      const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'industrial-guard-x.ai.studio');
+      res.json(getGatewayTemplates(String(req.params.id).slice(0, 64), `${proto}://${host}`));
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Machine not found.' });
+    }
+  });
+
+  app.get('/api/hw/machines/:id/report', (req, res) => {
+    try {
+      res.json(buildMachineReport(String(req.params.id).slice(0, 64)));
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Machine not found.' });
+    }
+  });
+
+  app.post(
+    '/api/hw/machines/register',
+    requireAuth,
+    requireRole(['admin', 'engineer']),
+    (req: AuthenticatedRequest, res) => {
+      const b = req.body || {};
+      const name = String(b.name || '').trim();
+      if (!name) {
+        res.status(400).json({ error: 'Physical machine name is required.' });
+        return;
+      }
+      const allowedProtos: ConnectivityProtocol[] = [
+        'MQTT',
+        'OPC_UA',
+        'MODBUS_TCP',
+        'MODBUS_RTU',
+        'REST_API',
+        'WEBSOCKET',
+        'ESP32_GATEWAY',
+        'RASPBERRY_PI_GATEWAY',
+        'INDUSTRIAL_PLC',
+      ];
+      const protocol: ConnectivityProtocol = allowedProtos.includes(b.protocol) ? b.protocol : 'ESP32_GATEWAY';
+      const result = registerPhysicalMachine({
+        name,
+        manufacturer: String(b.manufacturer || 'Generic OEM'),
+        category: (String(b.category || 'pump') as MachineCategory),
+        model: String(b.model || 'Standard Industrial'),
+        serial_number: b.serial_number ? String(b.serial_number) : undefined,
+        factory_id: b.factory_id ? String(b.factory_id) : undefined,
+        linked_twin_machine_id: b.linked_twin_machine_id ? String(b.linked_twin_machine_id) : undefined,
+        gateway_id: b.gateway_id ? String(b.gateway_id) : undefined,
+        gateway_type: b.gateway_type ? String(b.gateway_type) : undefined,
+        protocol,
+        created_by: req.user!.email,
+      });
+      db.appendAudit({
+        user_id: req.user!.user_id,
+        user_email: req.user!.email,
+        action: 'REGISTER_PHYSICAL_MACHINE',
+        resource_type: 'hardware_device',
+        resource_id: result.machine.machine_id,
+        details: `Paired ${result.machine.name} (${result.machine.protocol}) -> twin ${result.machine.linked_twin_machine_id}`,
+      });
+      db.persist();
+      res.status(201).json(result);
+    }
+  );
+
+  app.post(
+    '/api/hw/machines/:id/rotate-token',
+    requireAuth,
+    requireRole(['admin', 'engineer']),
+    (req: AuthenticatedRequest, res) => {
+      try {
+        const result = rotateDeviceToken(String(req.params.id), req.user!.email);
+        res.json(result);
+      } catch (err) {
+        res.status(404).json({ error: err instanceof Error ? err.message : 'Rotate failed.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/hw/machines/:id/revoke',
+    requireAuth,
+    requireRole(['admin', 'engineer']),
+    (req: AuthenticatedRequest, res) => {
+      try {
+        const machine = revokeDevice(String(req.params.id), req.user!.email);
+        res.json({ machine });
+      } catch (err) {
+        res.status(404).json({ error: err instanceof Error ? err.message : 'Revoke failed.' });
+      }
+    }
+  );
+
+  // Device-token authenticated real-world hardware ingestion endpoint
+  // Uses X-Device-Token or Authorization: Bearer igx_dev_...
+  app.post('/api/hw/ingest', rateLimit(120, 60_000), (req, res) => {
+    const headerToken = String(req.headers['x-device-token'] || '');
+    const authHeader = String(req.headers.authorization || '');
+    const bearer = authHeader.startsWith('Bearer igx_dev_') ? authHeader.slice(7).trim() : '';
+    const rawToken = (headerToken || bearer).trim();
+
+    const device = authenticateDeviceToken(rawToken);
+    if (!device) {
+      res.status(401).json({ error: 'Invalid or revoked device authentication token.' });
+      return;
+    }
+
+    const body = req.body || {};
+    const samples: Array<{ timestamp?: string; metrics: Partial<Record<SensorModality, number>>; sampling_hz?: number; note?: string }> =
+      Array.isArray(body.samples)
+        ? body.samples
+        : body.metrics && typeof body.metrics === 'object'
+          ? [{ timestamp: body.timestamp, metrics: body.metrics, sampling_hz: body.sampling_hz, note: body.note }]
+          : [];
+
+    if (samples.length === 0) {
+      res.status(400).json({ error: 'Provide either { metrics: { ... } } or { samples: [ ... ] } with numeric sensor readings.' });
+      return;
+    }
+
+    const outcome = ingestReadings({
+      machine: device,
+      mode: 'REAL_HARDWARE',
+      samples,
+      actor: `device:${device.gateway_id}`,
+    });
+    res.status(outcome.accepted > 0 ? 202 : 400).json({
+      machine_id: device.machine_id,
+      mode: 'REAL_HARDWARE',
+      accepted: outcome.accepted,
+      dropped: outcome.dropped,
+      faults_detected: outcome.faults.length,
+      faults: outcome.faults,
+      reading: outcome.reading,
+    });
+  });
+
+  // Explicitly isolated SIMULATION mode test injection (NEVER touches real hardware state)
+  app.post('/api/hw/machines/:id/simulate', requireAuth, (req: AuthenticatedRequest, res) => {
+    const overview = getHardwareOverview();
+    const exists = overview.machines.find((m) => m.machine_id === String(req.params.id));
+    if (!exists) {
+      res.status(404).json({ error: 'Physical machine not found.' });
+      return;
+    }
+    const b = req.body || {};
+    const scenario = String(b.scenario || 'oil_pressure_fault');
+    const scenarios: Record<string, Partial<Record<SensorModality, number>>> = {
+      nominal: { vibration: 1.8, temperature: 52, acoustic: 50, current: 13.5, voltage: 400, power_kw: 8.6, pressure: 4.6, rpm: 1485, flow_rate: 61, humidity: 42, thermal_max_c: 58, vision_anomaly_score: 0.08 },
+      oil_pressure_fault: { vibration: 5.6, temperature: 82.4, acoustic: 78, current: 19.2, voltage: 398, power_kw: 12.1, pressure: 1.85, rpm: 1410, flow_rate: 28.5, humidity: 48, thermal_max_c: 89, vision_anomaly_score: 0.34 },
+      bearing_degradation: { vibration: 7.9, temperature: 86.2, acoustic: 84, current: 18.4, voltage: 401, power_kw: 11.4, pressure: 4.4, rpm: 1455, flow_rate: 58, humidity: 44, thermal_max_c: 92, vision_anomaly_score: 0.14 },
+      motor_overload: { vibration: 3.4, temperature: 96.5, acoustic: 64, current: 35.8, voltage: 394, power_kw: 24.4, pressure: 4.3, rpm: 1380, flow_rate: 56, humidity: 50, thermal_max_c: 109, vision_anomaly_score: 0.2 },
+      pump_cavitation: { vibration: 6.8, temperature: 74, acoustic: 88, current: 16.5, voltage: 400, power_kw: 10.2, pressure: 2.05, rpm: 1440, flow_rate: 27, humidity: 46, thermal_max_c: 80, vision_anomaly_score: 0.18 },
+      belt_slip_rpm: { vibration: 4.9, temperature: 68, acoustic: 72, current: 21.5, voltage: 399, power_kw: 13.8, pressure: 4.2, rpm: 1220, flow_rate: 52, humidity: 44, thermal_max_c: 74, vision_anomaly_score: 0.56 },
+    };
+    const metrics = b.custom_metrics && typeof b.custom_metrics === 'object' ? b.custom_metrics : (scenarios[scenario] || scenarios.oil_pressure_fault);
+    try {
+      const outcome = runSimulationForMachine(String(req.params.id), metrics, scenario, req.user!.email);
+      res.status(201).json(outcome);
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Simulation failed.' });
+    }
+  });
+
+  app.post('/api/hw/machines/:id/diagnose-16', requireAuth, (req: AuthenticatedRequest, res) => {
+    try {
+      const rawMode = String(req.body?.mode || 'REAL_HARDWARE').toUpperCase();
+      const mode: OperatingMode = rawMode === 'SIMULATION' || rawMode === 'HISTORICAL' ? rawMode : 'REAL_HARDWARE';
+      const run = runDiagnostic16Lab(String(req.params.id), mode, req.user!.email);
+      res.json({ run });
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : '16-step diagnosis failed.' });
+    }
+  });
+
+  app.post('/api/hw/alerts/:id/ack', requireAuth, (req: AuthenticatedRequest, res) => {
+    try {
+      res.json({ alert: acknowledgeAlert(String(req.params.id), req.user!.email) });
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Alert not found.' });
+    }
+  });
+
+  app.post('/api/hw/maintenance/create', requireAuth, (req: AuthenticatedRequest, res) => {
+    const b = req.body || {};
+    const rawMode = String(b.mode || 'SIMULATION').toUpperCase();
+    const mode: OperatingMode = rawMode === 'REAL_HARDWARE' ? 'REAL_HARDWARE' : 'SIMULATION';
+    const ticket = createMaintenanceTicket({
+      machineId: String(b.machine_id || ''),
+      faultId: b.fault_id ? String(b.fault_id) : null,
+      mode,
+      title: String(b.title || 'Inspect suspected hardware fault under LOTO'),
+      suspectedComponent: String(b.suspected_component || 'Primary Subassembly'),
+      assignedTechnician: String(b.assigned_technician || req.user!.email),
+      recommendation: String(b.recommendation || 'Perform safe LOTO inspection and replace worn parts if confirmed.'),
+      actor: req.user!.email,
+    });
+    res.status(201).json({ ticket });
+  });
+
+  app.post('/api/hw/maintenance/:id/approve', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    try {
+      const decision = req.body?.decision === 'rejected' ? 'rejected' : 'approved';
+      res.json({ ticket: approveMaintenanceTicket(String(req.params.id), decision, req.user!.email, req.user!.role) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Approval failed.' });
+    }
+  });
+
+  app.post('/api/hw/maintenance/:id/complete', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    try {
+      const b = req.body || {};
+      const parts = Array.isArray(b.parts_replaced) ? b.parts_replaced.map((p: unknown) => String(p)) : [];
+      res.json({ ticket: completeMaintenanceRepair(String(req.params.id), req.user!.email, String(b.repair_notes || ''), parts, Boolean(b.loto_confirmed)) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Complete failed.' });
+    }
+  });
+
+  app.post('/api/hw/maintenance/:id/verify', requireAuth, requireRole(['admin', 'engineer', 'operator']), (req: AuthenticatedRequest, res) => {
+    try {
+      res.json({ ticket: verifyMaintenanceTicket(String(req.params.id), req.user!.email) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Verification failed.' });
+    }
+  });
+
+  app.post('/api/hw/validation/run', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json(runEndToEndValidation(req.user!.email));
   });
 
   // =========================================================================

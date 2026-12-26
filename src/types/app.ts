@@ -57,7 +57,8 @@ export type WorkspaceId =
   | 'sensor_fault_sim'
   | 'universal_search'
   | 'visual_library'
-  | 'enterprise_intelligence';
+  | 'enterprise_intelligence'
+  | 'hardware_connectivity';
 
 export type Role = 'admin' | 'engineer' | 'operator' | 'viewer';
 export type DataOrigin = 'simulated' | 'uploaded_evidence' | 'dataset_sample' | 'live_telemetry';

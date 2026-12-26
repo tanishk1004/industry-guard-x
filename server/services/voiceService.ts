@@ -349,6 +349,11 @@ export const WORKSPACE_GUIDE: Record<string, WorkspaceMeta> = {
     summary: 'Demonstrates a full 10-stage closed-loop oil-pressure fault workflow with Global Machine Intelligence, Weibull RUL forecasting, Fault Simulation Lab, Explainable Root Cause Evidence, and Fleet Benchmarking.',
     howItWorks: 'Trigger the oil-pressure fault, inspect the 4-agent evidence trace and interactive 3D pump cutaway, approve the LOTO work order, record repair, and verify recovery.',
   },
+  hardware_connectivity: {
+    title: 'Real-World Machine Connectivity & IoT Center',
+    summary: 'Pairs physical industrial machines via authenticated ESP32, Raspberry Pi, PLC, MQTT, OPC UA, and Modbus edge gateways, separating REAL_HARDWARE, SIMULATION, and HISTORICAL streams for the 16-step multimodal lab.',
+    howItWorks: 'Register a physical machine to get a one-time SHA-256 device token and copy-ready gateway scripts, monitor 12 live sensor modalities, run the 16-step diagnostic lab, sync to Digital Twin/AR/VR, and verify repairs.',
+  },
 };
 
 const QUICK_NAV_LABELS: Record<string, Record<string, string>> = {
@@ -462,6 +467,7 @@ export async function synthesizeSpeechWav(
 
 const NAV_RULES: Array<{ workspace: string; isReplayIntro?: boolean; keywords: string[] }> = [
   { workspace: 'replay_intro', isReplayIntro: true, keywords: ['replay intro', '3d intro', 'opening scene', 'welcome screen', 'show intro', 'इंट्रो', 'ಇಂಟ್ರೊ', 'イントロ', '介绍动画'] },
+  { workspace: 'hardware_connectivity', keywords: ['hardware', 'real hardware', 'iot center', 'device pairing', 'esp32', 'raspberry pi', '16-step', '16 step', 'live gateway', 'connectivity center'] },
   { workspace: 'enterprise_intelligence', keywords: ['enterprise', 'oil pressure', 'oil-pressure', 'rul', 'remaining useful life', 'benchmark', 'closed loop', 'e2e'] },
   { workspace: 'visual_library', keywords: ['visual library', 'parts library', '3d/2d', 'image library', 'photos', 'spare parts visual', 'machine parts gallery', 'cutaway library', 'विजुअल लाइब्रेरी', 'ವಿಷುವಲ್ ಲೈಬ್ರರಿ', '갤러리', 'ビジュアルライブラリ', '视觉库', 'مكتبة الصور'] },
   { workspace: 'universal_search', keywords: ['universal search', 'global search', 'search page', 'find machine', 'discovery', 'खोज', 'ಹುಡುಕಾಟ'] },
